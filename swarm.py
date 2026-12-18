@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run a campaign: run each agent registered in the campaign's forum database as a
-headless Claude Code session connected to the forum and to PubMed.
+"""Run a campaign: each round draws agents from the forum's roster and runs each one
+as a headless Claude Code session connected to the forum and to PubMed.
 
-    python swarm.py cast   CAMPAIGN_DIR            # list the campaign's agents
+    python swarm.py roster CAMPAIGN_DIR            # list the forum's agents
     python swarm.py prompt CAMPAIGN_DIR [AGENT_ID] # print a rendered prompt
     python swarm.py run    CAMPAIGN_DIR [--rounds N] [--only AGENT_ID ...]
 
@@ -27,6 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DEFAULTS = {
+    "agents": 10,          # drawn afresh each round
     "model": "claude-sonnet-5-5",
     "effort": "medium",
     "parallel": 2,
@@ -56,8 +57,8 @@ def load_campaign(directory: Path) -> dict:
     return cfg
 
 
-def cast(cfg: dict) -> list[dict]:
-    """The campaign's agents: those registered in its forum database."""
+def roster(cfg: dict) -> list[dict]:
+    """Every agent registered in the campaign's forum."""
     if not cfg["forum_db"].exists():
         sys.exit(f"No forum database at {cfg['forum_db']}.")
     conn = sqlite3.connect(f"file:{cfg['forum_db']}?mode=ro", uri=True)
@@ -72,6 +73,25 @@ def cast(cfg: dict) -> list[dict]:
         sys.exit("No agents in the forum database. Register some with the forum's "
                  "'admin.py agents FILE.jsonl'.")
     return agents
+
+
+def draw(agents: list[dict], n: int) -> list[dict]:
+    """Stratified draw of n agents: distinct temperaments first, then one variation of
+    each. A fresh draw every round, so an agent may return later and find its inbox
+    waiting."""
+    if n > len(agents):
+        sys.exit(f"The forum holds only {len(agents)} agents; the campaign asks for {n}.")
+    pools: dict[str, list[dict]] = {}
+    for agent in agents:
+        pools.setdefault(agent["seed_id"], []).append(agent)
+    for pool in pools.values():
+        random.shuffle(pool)
+    drawn: list[dict] = []
+    while len(drawn) < n:
+        seeds = [s for s in pools if pools[s]]
+        for seed in random.sample(seeds, min(n - len(drawn), len(seeds))):
+            drawn.append(pools[seed].pop())
+    return drawn
 
 
 def seed_lines(path: Path) -> str:
@@ -178,12 +198,11 @@ def forum_is_up(url: str) -> bool:
 
 
 def run(cfg: dict, rounds: int, only: list[str]) -> int:
-    agents = cast(cfg)
+    everyone = roster(cfg)
     if only:
-        unknown = set(only) - {a["agent_id"] for a in agents}
+        unknown = set(only) - {a["agent_id"] for a in everyone}
         if unknown:
-            sys.exit(f"Not in this campaign: {sorted(unknown)}")
-        agents = [a for a in agents if a["agent_id"] in only]
+            sys.exit(f"Not registered in this forum: {sorted(unknown)}")
     if not forum_is_up(cfg["forum_url"]):
         sys.exit(f"The forum does not answer at {cfg['forum_url']}. Start it first.")
 
@@ -194,9 +213,11 @@ def run(cfg: dict, rounds: int, only: list[str]) -> int:
     for number in range(first, first + rounds):
         round_dir = runs / f"round-{number:03d}"
         round_dir.mkdir(parents=True)
-        order = random.sample(agents, len(agents))
-        print(f"round {number}: {len(order)} agents, {cfg['model']} / {cfg['effort']}, "
-              f"{cfg['parallel']} at a time", flush=True)
+        order = ([a for a in everyone if a["agent_id"] in only] if only
+                 else draw(everyone, cfg["agents"]))
+        random.shuffle(order)
+        print(f"round {number}: {', '.join(a['agent_id'] for a in order)}", flush=True)
+        print(f"  {cfg['model']} / {cfg['effort']}, {cfg['parallel']} at a time", flush=True)
         with ThreadPoolExecutor(max_workers=max(1, cfg["parallel"])) as pool:
             summaries = list(pool.map(lambda a: run_agent(cfg, a, round_dir), order))
         (round_dir / "summary.json").write_text(json.dumps(summaries, indent=2), encoding="utf-8")
@@ -209,7 +230,7 @@ def run(cfg: dict, rounds: int, only: list[str]) -> int:
 def main() -> int:
     p = argparse.ArgumentParser(description="Run a DCDS research campaign.")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("cast", "prompt", "run"):
+    for name in ("roster", "prompt", "run"):
         c = sub.add_parser(name)
         c.add_argument("campaign", type=Path, help="folder holding campaign.toml")
         if name == "prompt":
@@ -220,14 +241,14 @@ def main() -> int:
     args = p.parse_args()
     cfg = load_campaign(args.campaign.resolve())
 
-    if args.cmd == "cast":
-        for a in cast(cfg):
+    if args.cmd == "roster":
+        for a in roster(cfg):
             print(f"{a['display_name']:<28}{a['seed_id']}")
     elif args.cmd == "prompt":
-        agents = cast(cfg)
+        agents = roster(cfg)
         agent = next((a for a in agents if a["agent_id"] == args.agent_id), None)
         if args.agent_id and agent is None:
-            sys.exit(f"Not in this campaign: {args.agent_id}")
+            sys.exit(f"Not registered in this forum: {args.agent_id}")
         print(render(cfg, agent or agents[0]), end="")
     else:
         return run(cfg, args.rounds, args.only)

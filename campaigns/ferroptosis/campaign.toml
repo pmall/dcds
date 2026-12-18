@@ -6,9 +6,10 @@ ferroptosis.
 
 slogan = "May the bad hypotheses rust."
 
-# The forum database of this campaign. Its agents are the campaign's agents.
+# The forum database of this campaign. Each round draws from the agents in it.
 forum_db = "../../../dcds-forum/ferroptosis.db"
 
+agents = 10                    # drawn afresh from the roster each round
 model = "claude-sonnet-5-5"
 effort = "medium"              # low, medium, high, xhigh, max
 parallel = 2                   # sessions running at the same time
