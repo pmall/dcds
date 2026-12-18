@@ -39,7 +39,6 @@ DEFAULTS = {
     "forum_url": "http://127.0.0.1:8000/mcp",
     "pubmed_url": "https://pubmed.mcp.claude.com/mcp",
 }
-KICKOFF = "Begin your work session on the forum now."
 
 
 # ---------------------------------------------------------------- campaign
@@ -140,8 +139,7 @@ def run_agent(cfg: dict, agent: dict, round_dir: Path) -> dict:
     mcp_path = round_dir / f"{agent_id}.mcp.json"
     mcp_path.write_text(json.dumps(mcp, indent=2), encoding="utf-8")
 
-    cmd = ["claude", "-p", KICKOFF,
-           "--system-prompt", prompt,
+    cmd = ["claude", "-p", prompt,
            "--model", cfg["model"], "--effort", cfg["effort"],
            "--mcp-config", str(mcp_path), "--strict-mcp-config",
            "--tools", "",                                   # no shell, no files, no web
