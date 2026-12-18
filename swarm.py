@@ -32,14 +32,9 @@ DEFAULTS = {
     "model": "claude-sonnet-5-5",
     "effort": "medium",
     "parallel": 2,
-    "max_budget_usd": 0,  # per session; 0 = no cap
     "slogan": "",
     "seeds": "seeds.tsv",
     "library": "",            # folder of publication files, read-only; "" for none
-    "permission_mode": "acceptEdits",
-    # Tools allowed without a prompt. The agent keeps Claude Code's whole tool set;
-    # anything not listed here (Bash, Write) is refused in a headless session.
-    "allowed_tools": "mcp__forum mcp__pubmed Read Glob Grep WebSearch WebFetch TodoWrite",
     "vault_description": str(ROOT / "vaults" / "bpgraph.md"),
     "template": str(ROOT / "prompt_template.md"),
     "forum_url": "http://127.0.0.1:8000/mcp",
@@ -159,21 +154,13 @@ def run_agent(cfg: dict, agent: dict, round_dir: Path) -> dict:
     mcp_path = round_dir / f"{agent_id}.mcp.json"
     mcp_path.write_text(json.dumps(mcp, indent=2), encoding="utf-8")
 
-    # A plain headless Claude Code session: its own system prompt and its full tool
-    # set. --strict-mcp-config keeps the agent's identity headers and nothing else;
-    # --setting-sources "" keeps the user's own CLAUDE.md and settings out of it.
     cmd = ["claude", "-p", prompt,
            "--model", cfg["model"], "--effort", cfg["effort"],
-           "--permission-mode", cfg["permission_mode"],
-           "--mcp-config", str(mcp_path), "--strict-mcp-config",
-           "--allowedTools", *cfg["allowed_tools"].split(),
-           "--setting-sources", "",
-           "--no-session-persistence",
+           "--mcp-config", str(mcp_path),
+           "--allowedTools", "mcp__forum", "mcp__pubmed",  # else headless refuses them
            "--output-format", "stream-json", "--verbose"]
     if cfg["library"]:
-        cmd += ["--add-dir", str(cfg["library"])]
-    if cfg["max_budget_usd"]:
-        cmd += ["--max-budget-usd", str(cfg["max_budget_usd"])]
+        cmd += ["--add-dir", str(cfg["library"])]  # the publication files, read-only
 
     started = time.time()
     log_path = round_dir / f"{agent_id}.jsonl"

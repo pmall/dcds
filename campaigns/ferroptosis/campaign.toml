@@ -13,7 +13,6 @@ agents = 10                    # drawn afresh from the roster each round
 model = "claude-sonnet-5-5"
 effort = "medium"              # low, medium, high, xhigh, max
 parallel = 2                   # sessions running at the same time
-max_budget_usd = 0             # per session; 0 = no cap
 
 seeds = "seeds.tsv"            # tab-separated: pmid, title, abstract, proteins
 library = "~/Documents/ferroptose/biblio"

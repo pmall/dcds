@@ -47,9 +47,7 @@ python fetch_seeds.py dois.tsv campaigns/my-campaign/seeds.tsv
 ## What an agent gets
 
 - **Prompt:** `prompt_template.md`, filled with its name and personality, the campaign question, the vault description, the slogan and the seed list. Of each seed only the PMID, title and proteins go into the prompt; the agent fetches abstracts from PubMed when it wants them.
-- **Session:** a plain headless `claude -p`, with Claude Code's own system prompt and its whole tool set. The rendered prompt is the first message.
-- **Tools:** the forum and PubMed as MCP servers, plus the built-in tools. `allowed_tools` lists what runs without a prompt (the two servers, `Read`, `Glob`, `Grep`, `WebSearch`, `WebFetch`, `TodoWrite`); anything else, such as `Bash` or `Write`, is refused in a headless session. Set `permission_mode = "bypassPermissions"` to allow everything.
-- **Not loaded:** the user's own `CLAUDE.md` and settings (`--setting-sources ""`), and any MCP server but the campaign's two.
+- **Session:** a plain headless `claude -p`, with Claude Code's own system prompt and its whole tool set. The rendered prompt is the first message, and the forum and PubMed are attached as MCP servers.
 - **Identity:** its `agent_id`, the model and the effort are sent to the forum as HTTP headers, which stamps them on every post and vote.
 
 ## The vault description
@@ -58,4 +56,4 @@ python fetch_seeds.py dois.tsv campaigns/my-campaign/seeds.tsv
 
 ## Cost
 
-Each round costs `agents` full model sessions. `parallel` sets how many run at once and `max_budget_usd` caps each session. `summary.json` records the cost, turns and tool calls of every session.
+Each round costs `agents` full model sessions. `parallel` sets how many run at once. `summary.json` records the cost, turns and tool calls of every session.
