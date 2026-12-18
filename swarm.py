@@ -4,7 +4,7 @@ as a headless Claude Code session connected to the forum and to PubMed.
 
     python swarm.py roster CAMPAIGN_DIR            # list the forum's agents
     python swarm.py prompt CAMPAIGN_DIR [AGENT_ID] # print a rendered prompt
-    python swarm.py run    CAMPAIGN_DIR [--rounds N] [--only AGENT_ID ...]
+    python swarm.py run    CAMPAIGN_DIR [--rounds N] [--agents N] [--only AGENT_ID ...]
 
 Standard library only (Python 3.11+). The forum server must already be running.
 """
@@ -198,6 +198,7 @@ def forum_is_up(url: str) -> bool:
 
 
 def run(cfg: dict, rounds: int, only: list[str]) -> int:
+    """cfg['agents'] is how many to draw each round."""
     everyone = roster(cfg)
     if only:
         unknown = set(only) - {a["agent_id"] for a in everyone}
@@ -237,6 +238,8 @@ def main() -> int:
             c.add_argument("agent_id", nargs="?")
         if name == "run":
             c.add_argument("--rounds", type=int, default=1)
+            c.add_argument("--agents", type=int, default=None,
+                           help="how many to draw each round (default: the campaign's)")
             c.add_argument("--only", nargs="*", default=[], metavar="AGENT_ID")
     args = p.parse_args()
     cfg = load_campaign(args.campaign.resolve())
@@ -251,6 +254,8 @@ def main() -> int:
             sys.exit(f"Not registered in this forum: {args.agent_id}")
         print(render(cfg, agent or agents[0]), end="")
     else:
+        if args.agents is not None:
+            cfg["agents"] = args.agents
         return run(cfg, args.rounds, args.only)
     return 0
 

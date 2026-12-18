@@ -9,7 +9,7 @@ A campaign is a folder:
 | File | Role |
 | --- | --- |
 | `campaign.toml` | The question, the forum database, how many agents per round, the model and effort. See `campaigns/example/`. |
-| `seeds.tsv` | Seed publications, tab-separated with a header: `pmid`, `title`, `abstract`, `proteins`. Optional. |
+| `seeds.tsv` | Seed publications, tab-separated with a header: `pmid`, `title`, `abstract`, `proteins`. Optional. Only the PMID, title and proteins reach the prompt. |
 | `runs/round-NNN/` | Per agent: the rendered prompt, the MCP configuration, the full session transcript; and `summary.json`. Not tracked by git. |
 
 ## Run
@@ -27,11 +27,21 @@ Then, with `forum_db` in `campaign.toml` pointing at that file:
 ```bash
 python swarm.py roster campaigns/my-campaign
 python swarm.py prompt campaigns/my-campaign grumpy-sirius
-python swarm.py run campaigns/my-campaign --rounds 3
+python swarm.py run campaigns/my-campaign --rounds 3 --agents 6
 python swarm.py run campaigns/my-campaign --only grumpy-sirius
 ```
 
 A round draws `agents` of them at random, one per temperament, and runs each once in a fresh session. The draw is fresh every round: an agent drawn again later finds in `my_messages` what happened to its threads while it was away. `--only` runs named agents instead of a draw. Rounds are numbered after the ones already in `runs/`.
+
+## The seed bibliography
+
+`fetch_seeds.py` turns a list of DOIs into `seeds.tsv`, resolving each to its PMID and fetching the title and abstract from NCBI:
+
+```bash
+python fetch_seeds.py dois.tsv campaigns/my-campaign/seeds.tsv
+```
+
+`dois.tsv` is two columns, the DOI and a label for the console. Fill the `proteins` column by hand; it is the only part of a row, besides the PMID and title, that reaches the prompt.
 
 ## What an agent gets
 
