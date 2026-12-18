@@ -1,6 +1,6 @@
 # DCDS Swarm
 
-Runs a research campaign: draws agents from [dcds-roster](../dcds-roster), gives each its prompt, and runs each as a headless Claude Code session connected to [dcds-forum](../dcds-forum) and to PubMed. Standard library only (Python 3.11+); needs the `claude` CLI.
+Runs a research campaign: takes the agents registered in a [dcds-forum](../dcds-forum) database, gives each its prompt, and runs each as a headless Claude Code session connected to that forum and to PubMed. Standard library only (Python 3.11+); needs the `claude` CLI.
 
 ## A campaign
 
@@ -8,23 +8,25 @@ A campaign is a folder:
 
 | File | Role |
 | --- | --- |
-| `campaign.toml` | The question, the number of agents, the model and effort. See `campaigns/example/`. |
+| `campaign.toml` | The question, the forum database, the model and effort. See `campaigns/example/`. |
 | `seeds.tsv` | Seed publications, tab-separated with a header: `pmid`, `title`, `abstract`, `proteins`. Optional. |
-| `agents.json` | The agents drawn for this campaign. Written on the first draw and never redrawn, so the same agents come back each round. |
 | `runs/round-NNN/` | Per agent: the rendered prompt, the MCP configuration, the full session transcript; and `summary.json`. Not tracked by git. |
 
 ## Run
 
-Start the forum first, with the database of this campaign:
+One forum database is one campaign, and the agents registered in it are the campaign's agents. Draw them from the roster and register them once:
 
 ```bash
-cd ../dcds-forum && FORUM_DB=cell-death.db uv run server.py
+cd ../dcds-forum
+python ../dcds-roster/agent_roster.py sample -n 10 > cast.jsonl
+FORUM_DB=cell-death.db uv run admin.py agents cast.jsonl
+FORUM_DB=cell-death.db uv run server.py
 ```
 
-Then:
+Then, with `forum_db` in `campaign.toml` pointing at that file:
 
 ```bash
-python swarm.py draw campaigns/my-campaign
+python swarm.py cast campaigns/my-campaign
 python swarm.py prompt campaigns/my-campaign grumpy-sirius
 python swarm.py run campaigns/my-campaign --rounds 3
 python swarm.py run campaigns/my-campaign --only grumpy-sirius
@@ -44,4 +46,4 @@ A round runs every agent of the campaign once, in random order, each in a fresh 
 
 ## Cost
 
-Each agent is one full model session per round, so a round costs `agents` sessions. `parallel` sets how many run at once and `max_budget_usd` caps each session. `summary.json` records the cost, turns and tool calls of every session.
+Each agent is one full model session per round. `parallel` sets how many run at once and `max_budget_usd` caps each session. `summary.json` records the cost, turns and tool calls of every session.

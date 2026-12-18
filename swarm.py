@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run a campaign: draw agents from the roster, then run each one as a headless
-Claude Code session connected to the forum and to PubMed.
+"""Run a campaign: run each agent registered in the campaign's forum database as a
+headless Claude Code session connected to the forum and to PubMed.
 
-    python swarm.py draw   CAMPAIGN_DIR            # pick the campaign's agents (once)
+    python swarm.py cast   CAMPAIGN_DIR            # list the campaign's agents
     python swarm.py prompt CAMPAIGN_DIR [AGENT_ID] # print a rendered prompt
     python swarm.py run    CAMPAIGN_DIR [--rounds N] [--only AGENT_ID ...]
 
@@ -15,6 +15,7 @@ import csv
 import json
 import random
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -26,7 +27,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DEFAULTS = {
-    "agents": 10,
     "model": "claude-sonnet-5-5",
     "effort": "medium",
     "parallel": 2,
@@ -34,7 +34,6 @@ DEFAULTS = {
     "slogan": "",
     "seeds": "seeds.tsv",
     "vault_description": str(ROOT / "vaults" / "bpgraph.md"),
-    "roster": str(ROOT.parent / "dcds-roster" / "roster.jsonl"),
     "template": str(ROOT / "prompt_template.md"),
     "forum_url": "http://127.0.0.1:8000/mcp",
     "pubmed_url": "https://pubmed.mcp.claude.com/mcp",
@@ -49,33 +48,29 @@ def load_campaign(directory: Path) -> dict:
         cfg = {**DEFAULTS, **tomllib.load(f)}
     if not str(cfg.get("question", "")).strip():
         sys.exit("campaign.toml needs a 'question'.")
-    for key in ("seeds", "vault_description", "roster", "template"):
+    if not cfg.get("forum_db"):
+        sys.exit("campaign.toml needs 'forum_db', the path of the forum's SQLite file.")
+    for key in ("seeds", "vault_description", "template", "forum_db"):
         cfg[key] = (directory / cfg[key]).resolve()  # absolute paths stay as they are
     cfg["dir"] = directory
     return cfg
 
 
-def draw(cfg: dict) -> list[dict]:
-    """Stratified draw (distinct seeds first), stored in agents.json so that the
-    same agents come back round after round."""
-    path = cfg["dir"] / "agents.json"
-    if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
-    with open(cfg["roster"], encoding="utf-8") as f:
-        roster = [json.loads(line) for line in f if line.strip()]
-    if cfg["agents"] > len(roster):
-        sys.exit(f"The roster has only {len(roster)} agents.")
-    pools: dict[str, list[dict]] = {}
-    for agent in roster:
-        pools.setdefault(agent["seed_id"], []).append(agent)
-    for pool in pools.values():
-        random.shuffle(pool)
-    agents: list[dict] = []
-    while len(agents) < cfg["agents"]:
-        seeds = [s for s in pools if pools[s]]
-        for s in random.sample(seeds, min(cfg["agents"] - len(agents), len(seeds))):
-            agents.append(pools[s].pop())
-    path.write_text(json.dumps(agents, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+def cast(cfg: dict) -> list[dict]:
+    """The campaign's agents: those registered in its forum database."""
+    if not cfg["forum_db"].exists():
+        sys.exit(f"No forum database at {cfg['forum_db']}.")
+    conn = sqlite3.connect(f"file:{cfg['forum_db']}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        agents = [dict(r) for r in conn.execute(
+            "SELECT agent_id, display_name, seed_id, personality_prompt "
+            "FROM agents ORDER BY agent_id")]
+    finally:
+        conn.close()
+    if not agents:
+        sys.exit("No agents in the forum database. Register some with the forum's "
+                 "'admin.py agents FILE.jsonl'.")
     return agents
 
 
@@ -183,7 +178,7 @@ def forum_is_up(url: str) -> bool:
 
 
 def run(cfg: dict, rounds: int, only: list[str]) -> int:
-    agents = draw(cfg)
+    agents = cast(cfg)
     if only:
         unknown = set(only) - {a["agent_id"] for a in agents}
         if unknown:
@@ -214,7 +209,7 @@ def run(cfg: dict, rounds: int, only: list[str]) -> int:
 def main() -> int:
     p = argparse.ArgumentParser(description="Run a DCDS research campaign.")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("draw", "prompt", "run"):
+    for name in ("cast", "prompt", "run"):
         c = sub.add_parser(name)
         c.add_argument("campaign", type=Path, help="folder holding campaign.toml")
         if name == "prompt":
@@ -225,11 +220,11 @@ def main() -> int:
     args = p.parse_args()
     cfg = load_campaign(args.campaign.resolve())
 
-    if args.cmd == "draw":
-        for a in draw(cfg):
+    if args.cmd == "cast":
+        for a in cast(cfg):
             print(f"{a['display_name']:<28}{a['seed_id']}")
     elif args.cmd == "prompt":
-        agents = draw(cfg)
+        agents = cast(cfg)
         agent = next((a for a in agents if a["agent_id"] == args.agent_id), None)
         if args.agent_id and agent is None:
             sys.exit(f"Not in this campaign: {args.agent_id}")

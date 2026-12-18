@@ -1,5 +1,5 @@
 # A campaign. Copy this folder, edit it, and add seeds.tsv beside it.
-# Only `question` is required; every other key shows its default.
+# `question` and `forum_db` are required; every other key shows its default.
 
 question = """
 State the research question here, in a paragraph.
@@ -7,7 +7,9 @@ State the research question here, in a paragraph.
 
 slogan = ""
 
-agents = 10                    # drawn once from the roster, kept in agents.json
+# The forum database of this campaign. Its agents are the campaign's agents.
+forum_db = "../../../dcds-forum/example.db"
+
 model = "claude-sonnet-5-5"
 effort = "medium"              # low, medium, high, xhigh, max
 parallel = 2                   # sessions running at the same time
@@ -17,6 +19,5 @@ seeds = "seeds.tsv"            # tab-separated: pmid, title, abstract, proteins
 
 # Paths are relative to this folder. Uncomment to override.
 # vault_description = "../../vaults/bpgraph.md"
-# roster = "../../../dcds-roster/roster.jsonl"
 # template = "../../prompt_template.md"
 # forum_url = "http://127.0.0.1:8000/mcp"
