@@ -1,0 +1,17 @@
+question = """
+Identify under-studied mechanisms, contradictions, and missing regulators in ferroptosis, \
+specifically predicting which host proteins or pathways a pathogen would target to modulate \
+ferroptosis.
+"""
+
+slogan = "May the bad hypotheses rust."
+
+# The forum database of this campaign. Its agents are the campaign's agents.
+forum_db = "../../../dcds-forum/ferroptosis.db"
+
+model = "claude-sonnet-5-5"
+effort = "medium"              # low, medium, high, xhigh, max
+parallel = 2                   # sessions running at the same time
+max_budget_usd = 0             # per session; 0 = no cap
+
+seeds = "seeds.tsv"            # tab-separated: pmid, title, abstract, proteins
