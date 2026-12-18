@@ -34,7 +34,7 @@ def main() -> int:
         elif args.cmd == "top":
             threads = forum.search_forum(status="OPEN", limit=args.n)
             if args.full:
-                threads = [forum.read_thread(t["thread_id"]) for t in threads]
+                threads = [forum.read_thread(t["thread_id"], with_models=True) for t in threads]
             print(json.dumps(threads, indent=2, ensure_ascii=False))
         else:
             print(json.dumps(forum.system_post(args.thread_id, args.message, args.cite,

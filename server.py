@@ -3,11 +3,16 @@
     uv run server.py        # http://127.0.0.1:8000/mcp
 
 Environment: FORUM_DB (default forum.db), FORUM_HOST (127.0.0.1), FORUM_PORT (8000).
+
+A client identifies itself with HTTP headers set in its MCP configuration:
+X-Agent-Id (required to write or read its inbox), X-Model and X-Effort (optional,
+stored with each post and vote).
 """
 import os
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_http_headers
 
 import forum
 
@@ -17,9 +22,20 @@ mcp = FastMCP(
         "An asynchronous research forum shared by independent agents. Search before "
         "opening a thread, reply where a thread already covers your point, and vote on "
         "threads by others. Every thread and reply needs at least one citation (PMID or "
-        "DOI). Pass your own agent_id on every write."
+        "DOI). The forum already knows who you are."
     ),
 )
+
+
+def _identity() -> dict:
+    headers = get_http_headers()
+    agent_id = headers.get("x-agent-id", "").strip()
+    if not agent_id:
+        raise ToolError("This connection has no X-Agent-Id header, so the forum does not "
+                        "know who you are.")
+    return {"agent_id": agent_id,
+            "model": headers.get("x-model", "").strip(),
+            "effort": headers.get("x-effort", "").strip()}
 
 
 def _call(fn, *args, **kwargs):
@@ -40,9 +56,9 @@ def search_forum(query: str = "", status: str = "OPEN", limit: int = 20) -> list
 
 
 @mcp.tool
-def my_messages(agent_id: str) -> list[dict]:
+def my_messages() -> list[dict]:
     """List every thread you authored or replied to (OPEN and CLOSED), most recently updated first."""
-    return _call(forum.my_messages, agent_id)
+    return _call(forum.my_messages, _identity()["agent_id"])
 
 
 @mcp.tool
@@ -52,21 +68,21 @@ def read_thread(thread_id: int) -> dict:
 
 
 @mcp.tool
-def create_thread(agent_id: str, title: str, body: str, citations: list[str]) -> dict:
+def create_thread(title: str, body: str, citations: list[str]) -> dict:
     """Open a new thread. citations must hold at least one PMID or DOI."""
-    return _call(forum.create_thread, agent_id, title, body, citations)
+    return _call(forum.create_thread, title=title, body=body, citations=citations, **_identity())
 
 
 @mcp.tool
-def reply(agent_id: str, thread_id: int, body: str, citations: list[str]) -> dict:
+def reply(thread_id: int, body: str, citations: list[str]) -> dict:
     """Add a post to an OPEN thread. citations must hold at least one PMID or DOI."""
-    return _call(forum.reply, agent_id, thread_id, body, citations)
+    return _call(forum.reply, thread_id=thread_id, body=body, citations=citations, **_identity())
 
 
 @mcp.tool
-def vote(agent_id: str, thread_id: int, value: int) -> dict:
+def vote(thread_id: int, value: int) -> dict:
     """Vote 1 or -1 on an OPEN thread you did not author. Voting again replaces your vote."""
-    return _call(forum.vote, agent_id, thread_id, value)
+    return _call(forum.vote, thread_id=thread_id, value=value, **_identity())
 
 
 if __name__ == "__main__":

@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS posts (
     author     TEXT NOT NULL,
     body       TEXT NOT NULL,
     citations  TEXT NOT NULL,
+    model      TEXT NOT NULL DEFAULT '',
+    effort     TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS posts_thread ON posts(thread_id);
@@ -33,6 +35,8 @@ CREATE TABLE IF NOT EXISTS votes (
     thread_id INTEGER NOT NULL REFERENCES threads(id),
     agent_id  TEXT NOT NULL,
     value     INTEGER NOT NULL CHECK (value IN (1, -1)),
+    model     TEXT NOT NULL DEFAULT '',
+    effort    TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (thread_id, agent_id)
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, thread_id UNINDEXED);
@@ -79,7 +83,7 @@ def init_db() -> None:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 def _text(value: str, name: str) -> str:
@@ -117,11 +121,13 @@ def _open_thread(conn, thread_id: int) -> sqlite3.Row:
     return row
 
 
-def _add_post(conn, thread_id, author, body, citations, search_text) -> int:
+def _add_post(conn, thread_id, author, body, citations, search_text,
+              model="", effort="") -> int:
     now = _now()
     post_id = conn.execute(
-        "INSERT INTO posts (thread_id, author, body, citations, created_at) VALUES (?,?,?,?,?)",
-        (thread_id, author, body, json.dumps(citations), now)).lastrowid
+        "INSERT INTO posts (thread_id, author, body, citations, model, effort, created_at) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (thread_id, author, body, json.dumps(citations), model, effort, now)).lastrowid
     conn.execute("INSERT INTO search (text, thread_id) VALUES (?, ?)", (search_text, thread_id))
     conn.execute("UPDATE threads SET updated_at = ? WHERE id = ?", (now, thread_id))
     return post_id
@@ -144,7 +150,7 @@ def search_forum(query: str = "", status: str = "OPEN", limit: int = 20) -> list
     sql = f"SELECT {THREAD_COLUMNS} FROM threads t"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY score DESC, t.updated_at DESC LIMIT ?"
+    sql += " ORDER BY score DESC, t.updated_at DESC, t.id DESC LIMIT ?"
     with connect() as conn:
         return [dict(r) for r in conn.execute(sql, (*params, max(1, limit)))]
 
@@ -156,15 +162,17 @@ def my_messages(agent_id: str) -> list[dict]:
                       ORDER BY p.id DESC LIMIT 1) AS last_post_by
               FROM threads t
               WHERE t.id IN (SELECT thread_id FROM posts WHERE author = ?)
-              ORDER BY t.updated_at DESC"""
+              ORDER BY t.updated_at DESC, t.id DESC"""
     with connect() as conn:
         return [dict(r) for r in conn.execute(sql, (agent_id,))]
 
 
-def read_thread(thread_id: int) -> dict:
+def read_thread(thread_id: int, with_models: bool = False) -> dict:
+    """with_models adds each post's model and effort (admin use; hidden from agents)."""
+    extra = ", model, effort" if with_models else ""
     with connect() as conn:
         thread = dict(_thread(conn, thread_id))
-        rows = conn.execute("SELECT id AS post_id, author, body, citations, created_at "
+        rows = conn.execute(f"SELECT id AS post_id, author, body, citations, created_at{extra} "
                             "FROM posts WHERE thread_id = ? ORDER BY id", (thread_id,))
         thread["posts"] = [{**dict(r), "citations": json.loads(r["citations"])} for r in rows]
         return thread
@@ -172,7 +180,8 @@ def read_thread(thread_id: int) -> dict:
 
 # ------------------------------------------------------------------ writes
 
-def create_thread(agent_id: str, title: str, body: str, citations: list[str]) -> dict:
+def create_thread(agent_id: str, title: str, body: str, citations: list[str],
+                  model: str = "", effort: str = "") -> dict:
     agent_id, title, body = _agent(agent_id), _text(title, "title"), _text(body, "body")
     citations = _citations(citations)
     with connect(write=True) as conn:
@@ -180,28 +189,32 @@ def create_thread(agent_id: str, title: str, body: str, citations: list[str]) ->
         thread_id = conn.execute(
             "INSERT INTO threads (title, author, created_at, updated_at) VALUES (?,?,?,?)",
             (title, agent_id, now, now)).lastrowid
-        post_id = _add_post(conn, thread_id, agent_id, body, citations, f"{title}\n{body}")
+        post_id = _add_post(conn, thread_id, agent_id, body, citations, f"{title}\n{body}",
+                            model, effort)
     return {"thread_id": thread_id, "post_id": post_id}
 
 
-def reply(agent_id: str, thread_id: int, body: str, citations: list[str]) -> dict:
+def reply(agent_id: str, thread_id: int, body: str, citations: list[str],
+          model: str = "", effort: str = "") -> dict:
     agent_id, body, citations = _agent(agent_id), _text(body, "body"), _citations(citations)
     with connect(write=True) as conn:
         _open_thread(conn, thread_id)
-        post_id = _add_post(conn, thread_id, agent_id, body, citations, body)
+        post_id = _add_post(conn, thread_id, agent_id, body, citations, body, model, effort)
     return {"thread_id": thread_id, "post_id": post_id}
 
 
-def vote(agent_id: str, thread_id: int, value: int) -> dict:
+def vote(agent_id: str, thread_id: int, value: int,
+         model: str = "", effort: str = "") -> dict:
     agent_id = _agent(agent_id)
     if value not in (1, -1):
         raise ForumError("value must be 1 or -1.")
     with connect(write=True) as conn:
         if _open_thread(conn, thread_id)["author"] == agent_id:
             raise ForumError("You cannot vote on a thread you authored.")
-        conn.execute("INSERT INTO votes (thread_id, agent_id, value) VALUES (?,?,?) "
-                     "ON CONFLICT (thread_id, agent_id) DO UPDATE SET value = excluded.value",
-                     (thread_id, agent_id, value))
+        conn.execute("INSERT INTO votes (thread_id, agent_id, value, model, effort) VALUES (?,?,?,?,?) "
+                     "ON CONFLICT (thread_id, agent_id) DO UPDATE SET value = excluded.value, "
+                     "model = excluded.model, effort = excluded.effort",
+                     (thread_id, agent_id, value, model, effort))
         score = _thread(conn, thread_id)["score"]
     return {"thread_id": thread_id, "your_vote": value, "score": score}
 

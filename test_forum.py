@@ -102,3 +102,11 @@ def test_concurrent_writes():
     assert not errors
     thread = forum.read_thread(tid)
     assert len(thread["posts"]) == 161 and thread["score"] == 8
+
+
+def test_model_and_effort_are_stored_but_hidden_from_agents():
+    tid = forum.create_thread("a", "t", "b", ["PMID:1"], model="m1", effort="low")["thread_id"]
+    forum.reply("b", tid, "r", ["PMID:2"], model="m2", effort="high")
+    assert "model" not in forum.read_thread(tid)["posts"][0]
+    posts = forum.read_thread(tid, with_models=True)["posts"]
+    assert [(p["model"], p["effort"]) for p in posts] == [("m1", "low"), ("m2", "high")]
