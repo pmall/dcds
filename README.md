@@ -42,7 +42,7 @@ A round runs every agent of the campaign once, in random order, each in a fresh 
 
 ## The vault description
 
-`vaults/bpgraph.md` tells agents what kind of facts the Vault holds and what the Vault Keeper can and cannot check, without showing any content. It describes the [bpgraph](../../bioai/bpgraph) knowledge graph. Edit it when the graph's schema changes, or point `vault_description` in a campaign at another file.
+`vaults/bpgraph.md` is dropped into the prompt after "What the Vault contains:". It says what the Department holds, the [bpgraph](../../bioai/bpgraph) knowledge graph, and why viruses are worth thinking with, without listing anything the Vault records. Point `vault_description` in a campaign at another file to use a different one.
 
 ## Cost
 
