@@ -23,6 +23,7 @@ import tomllib
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+import pathlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -34,6 +35,11 @@ DEFAULTS = {
     "max_budget_usd": 0,  # per session; 0 = no cap
     "slogan": "",
     "seeds": "seeds.tsv",
+    "library": "",            # folder of publication files, read-only; "" for none
+    "permission_mode": "acceptEdits",
+    # Tools allowed without a prompt. The agent keeps Claude Code's whole tool set;
+    # anything not listed here (Bash, Write) is refused in a headless session.
+    "allowed_tools": "mcp__forum mcp__pubmed Read Glob Grep WebSearch WebFetch TodoWrite",
     "vault_description": str(ROOT / "vaults" / "bpgraph.md"),
     "template": str(ROOT / "prompt_template.md"),
     "forum_url": "http://127.0.0.1:8000/mcp",
@@ -52,6 +58,10 @@ def load_campaign(directory: Path) -> dict:
         sys.exit("campaign.toml needs 'forum_db', the path of the forum's SQLite file.")
     for key in ("seeds", "vault_description", "template", "forum_db"):
         cfg[key] = (directory / cfg[key]).resolve()  # absolute paths stay as they are
+    if cfg["library"]:
+        cfg["library"] = (directory / pathlib.Path(cfg["library"]).expanduser()).resolve()
+        if not cfg["library"].is_dir():
+            sys.exit(f"No library folder at {cfg['library']}.")
     cfg["dir"] = directory
     return cfg
 
@@ -107,6 +117,15 @@ def seed_lines(path: Path) -> str:
     return "\n".join(lines)
 
 
+def library_note(cfg: dict) -> str:
+    if not cfg["library"]:
+        return ""
+    files = sorted(p.name for p in cfg["library"].iterdir() if p.is_file())
+    return (f"The full text of the seed publications is on disk in `{cfg['library']}`, "
+            f"{len(files)} files you can open and read directly:\n\n"
+            + "\n".join(f"- {name}" for name in files))
+
+
 def render(cfg: dict, agent: dict) -> str:
     values = {
         "agent_name": agent["display_name"],
@@ -115,6 +134,7 @@ def render(cfg: dict, agent: dict) -> str:
         "campaign_question": cfg["question"].strip(),
         "vault_description": cfg["vault_description"].read_text(encoding="utf-8").strip(),
         "seed_publications": seed_lines(cfg["seeds"]),
+        "library": library_note(cfg),
         "slogan": cfg["slogan"].strip(),
     }
     template = cfg["template"].read_text(encoding="utf-8")
@@ -139,14 +159,19 @@ def run_agent(cfg: dict, agent: dict, round_dir: Path) -> dict:
     mcp_path = round_dir / f"{agent_id}.mcp.json"
     mcp_path.write_text(json.dumps(mcp, indent=2), encoding="utf-8")
 
+    # A plain headless Claude Code session: its own system prompt and its full tool
+    # set. --strict-mcp-config keeps the agent's identity headers and nothing else;
+    # --setting-sources "" keeps the user's own CLAUDE.md and settings out of it.
     cmd = ["claude", "-p", prompt,
            "--model", cfg["model"], "--effort", cfg["effort"],
+           "--permission-mode", cfg["permission_mode"],
            "--mcp-config", str(mcp_path), "--strict-mcp-config",
-           "--tools", "",                                   # no shell, no files, no web
-           "--allowedTools", "mcp__forum", "mcp__pubmed",
-           "--setting-sources", "",                         # no user or project settings
-           "--disable-slash-commands", "--no-session-persistence",
+           "--allowedTools", *cfg["allowed_tools"].split(),
+           "--setting-sources", "",
+           "--no-session-persistence",
            "--output-format", "stream-json", "--verbose"]
+    if cfg["library"]:
+        cmd += ["--add-dir", str(cfg["library"])]
     if cfg["max_budget_usd"]:
         cmd += ["--max-budget-usd", str(cfg["max_budget_usd"])]
 

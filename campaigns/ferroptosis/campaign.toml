@@ -16,3 +16,4 @@ parallel = 2                   # sessions running at the same time
 max_budget_usd = 0             # per session; 0 = no cap
 
 seeds = "seeds.tsv"            # tab-separated: pmid, title, abstract, proteins
+library = "~/Documents/ferroptose/biblio"

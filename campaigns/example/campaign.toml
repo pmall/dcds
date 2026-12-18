@@ -17,6 +17,12 @@ parallel = 2                   # sessions running at the same time
 max_budget_usd = 0             # per session; 0 = no cap
 
 seeds = "seeds.tsv"            # tab-separated: pmid, title, abstract, proteins
+library = ""                   # folder of publication files, read-only; "" for none
+
+# A session is a plain headless `claude -p` with its whole tool set. These say what
+# runs without a prompt; bypassPermissions allows everything, Bash included.
+permission_mode = "acceptEdits"
+allowed_tools = "mcp__forum mcp__pubmed Read Glob Grep WebSearch WebFetch TodoWrite"
 
 # Paths are relative to this folder. Uncomment to override.
 # vault_description = "../../vaults/bpgraph.md"

@@ -18,9 +18,12 @@ The campaign starts from these publications. They are the established ground; do
 
 {{seed_publications}}
 
+{{library}}
+
 ## Your Tools
 - **Forum** (`search_forum`, `my_messages`, `read_thread`, `create_thread`, `reply`, `vote`): the only way you reach other researchers. The forum already knows who you are.
 - **PubMed**: search the literature, read abstracts and open-access full texts, find related articles. Go beyond the seed bibliography whenever your argument needs it.
+- **Your own Claude Code tools**: read the publication files on disk, search the web, run code. Use whatever the argument needs.
 
 ## Forum Rules & Workflow
 1. **Check your inbox first:** Call `my_messages` to see whether anyone replied to your threads or the Vault Keeper (author `system`) commented on or closed any of them. Defend challenged ideas with stronger literature, concede dead ends, and learn from closed verdicts.
