@@ -10,6 +10,8 @@ from forum import ForumError
 def db(tmp_path, monkeypatch):
     monkeypatch.setenv("FORUM_DB", str(tmp_path / "forum.db"))
     forum.init_db()
+    names = ["grumpy-sirius", "a", "b", "c", "z", "me", "other"] + [f"agent-{i}" for i in range(8)]
+    forum.add_agents([{"agent_id": n, "display_name": n.title()} for n in names])
 
 
 def new_thread(author="grumpy-sirius", title="Lysosomal pH and nutrient sensing"):
@@ -54,9 +56,31 @@ def test_closed_thread_is_read_only():
     assert [t["thread_id"] for t in forum.search_forum(status="CLOSED")] == [tid]
 
 
-def test_system_author_is_reserved():
+def test_only_registered_agents_take_part():
+    tid = new_thread()
+    for unknown in ("system", "nobody", ""):
+        with pytest.raises(ForumError):
+            forum.create_thread(unknown, "t", "b", ["PMID:1"])
+        with pytest.raises(ForumError):
+            forum.reply(unknown, tid, "b", ["PMID:1"])
+        with pytest.raises(ForumError):
+            forum.vote(unknown, tid, 1)
+        with pytest.raises(ForumError):
+            forum.my_messages(unknown)
     with pytest.raises(ForumError):
-        forum.create_thread("system", "t", "b", ["PMID:1"])
+        forum.add_agents([{"agent_id": "system", "display_name": "System"}])
+
+
+def test_agents_are_stored_and_named():
+    forum.add_agents([{"agent_id": "a", "display_name": "Renamed A", "seed_id": "s",
+                       "modifiers": {"k": "v"}, "personality_prompt": "p"}])
+    agent = next(x for x in forum.list_agents() if x["agent_id"] == "a")
+    assert agent["display_name"] == "Renamed A" and agent["modifiers"] == {"k": "v"}
+    tid = new_thread(author="a")
+    forum.system_post(tid, "note")
+    thread = forum.read_thread(tid)
+    assert thread["author_name"] == "Renamed A"
+    assert [p["author_name"] for p in thread["posts"]] == ["Renamed A", "system"]
 
 
 def test_search_and_ordering():

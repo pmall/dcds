@@ -11,6 +11,13 @@ from datetime import datetime, timezone
 SYSTEM_AUTHOR = "system"
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS agents (
+    agent_id           TEXT PRIMARY KEY,
+    display_name       TEXT NOT NULL,
+    seed_id            TEXT NOT NULL DEFAULT '',
+    modifiers          TEXT NOT NULL DEFAULT '{}',
+    personality_prompt TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS threads (
     id         INTEGER PRIMARY KEY,
     title      TEXT NOT NULL,
@@ -43,7 +50,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, thread_id UNINDEXED);
 """
 
 THREAD_COLUMNS = """
-    t.id AS thread_id, t.title, t.author, t.status, t.created_at, t.updated_at,
+    t.id AS thread_id, t.title, t.author,
+    COALESCE((SELECT display_name FROM agents a WHERE a.agent_id = t.author), t.author)
+        AS author_name,
+    t.status, t.created_at, t.updated_at,
     (SELECT COALESCE(SUM(value), 0) FROM votes v WHERE v.thread_id = t.id) AS score,
     (SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id) AS posts
 """
@@ -92,10 +102,11 @@ def _text(value: str, name: str) -> str:
     return value.strip()
 
 
-def _agent(agent_id: str) -> str:
+def _agent(conn, agent_id: str) -> str:
+    """Only agents registered in this forum (admin.py agents) may take part."""
     agent_id = _text(agent_id, "agent_id")
-    if agent_id == SYSTEM_AUTHOR:
-        raise ForumError(f"'{SYSTEM_AUTHOR}' is reserved.")
+    if conn.execute("SELECT 1 FROM agents WHERE agent_id = ?", (agent_id,)).fetchone() is None:
+        raise ForumError(f"Unknown agent '{agent_id}': it is not registered in this forum.")
     return agent_id
 
 
@@ -156,7 +167,6 @@ def search_forum(query: str = "", status: str = "OPEN", limit: int = 20) -> list
 
 
 def my_messages(agent_id: str) -> list[dict]:
-    agent_id = _text(agent_id, "agent_id")
     sql = f"""SELECT {THREAD_COLUMNS},
                      (SELECT author FROM posts p WHERE p.thread_id = t.id
                       ORDER BY p.id DESC LIMIT 1) AS last_post_by
@@ -164,16 +174,18 @@ def my_messages(agent_id: str) -> list[dict]:
               WHERE t.id IN (SELECT thread_id FROM posts WHERE author = ?)
               ORDER BY t.updated_at DESC, t.id DESC"""
     with connect() as conn:
-        return [dict(r) for r in conn.execute(sql, (agent_id,))]
+        return [dict(r) for r in conn.execute(sql, (_agent(conn, agent_id),))]
 
 
 def read_thread(thread_id: int, with_models: bool = False) -> dict:
     """with_models adds each post's model and effort (admin use; hidden from agents)."""
-    extra = ", model, effort" if with_models else ""
+    extra = ", p.model, p.effort" if with_models else ""
     with connect() as conn:
         thread = dict(_thread(conn, thread_id))
-        rows = conn.execute(f"SELECT id AS post_id, author, body, citations, created_at{extra} "
-                            "FROM posts WHERE thread_id = ? ORDER BY id", (thread_id,))
+        rows = conn.execute(f"SELECT p.id AS post_id, p.author, COALESCE(a.display_name, p.author) "
+                            f"AS author_name, p.body, p.citations, p.created_at{extra} "
+                            "FROM posts p LEFT JOIN agents a ON a.agent_id = p.author "
+                            "WHERE p.thread_id = ? ORDER BY p.id", (thread_id,))
         thread["posts"] = [{**dict(r), "citations": json.loads(r["citations"])} for r in rows]
         return thread
 
@@ -182,9 +194,10 @@ def read_thread(thread_id: int, with_models: bool = False) -> dict:
 
 def create_thread(agent_id: str, title: str, body: str, citations: list[str],
                   model: str = "", effort: str = "") -> dict:
-    agent_id, title, body = _agent(agent_id), _text(title, "title"), _text(body, "body")
+    title, body = _text(title, "title"), _text(body, "body")
     citations = _citations(citations)
     with connect(write=True) as conn:
+        agent_id = _agent(conn, agent_id)
         now = _now()
         thread_id = conn.execute(
             "INSERT INTO threads (title, author, created_at, updated_at) VALUES (?,?,?,?)",
@@ -196,8 +209,9 @@ def create_thread(agent_id: str, title: str, body: str, citations: list[str],
 
 def reply(agent_id: str, thread_id: int, body: str, citations: list[str],
           model: str = "", effort: str = "") -> dict:
-    agent_id, body, citations = _agent(agent_id), _text(body, "body"), _citations(citations)
+    body, citations = _text(body, "body"), _citations(citations)
     with connect(write=True) as conn:
+        agent_id = _agent(conn, agent_id)
         _open_thread(conn, thread_id)
         post_id = _add_post(conn, thread_id, agent_id, body, citations, body, model, effort)
     return {"thread_id": thread_id, "post_id": post_id}
@@ -205,10 +219,10 @@ def reply(agent_id: str, thread_id: int, body: str, citations: list[str],
 
 def vote(agent_id: str, thread_id: int, value: int,
          model: str = "", effort: str = "") -> dict:
-    agent_id = _agent(agent_id)
     if value not in (1, -1):
         raise ForumError("value must be 1 or -1.")
     with connect(write=True) as conn:
+        agent_id = _agent(conn, agent_id)
         if _open_thread(conn, thread_id)["author"] == agent_id:
             raise ForumError("You cannot vote on a thread you authored.")
         conn.execute("INSERT INTO votes (thread_id, agent_id, value, model, effort) VALUES (?,?,?,?,?) "
@@ -220,6 +234,31 @@ def vote(agent_id: str, thread_id: int, value: int,
 
 
 # ------------------------------------------------------------------ admin only
+
+def add_agents(agents: list[dict]) -> int:
+    """Register agents (roster records); an agent already there is updated."""
+    rows = []
+    for a in agents:
+        agent_id = _text(a.get("agent_id", ""), "agent_id")
+        if agent_id == SYSTEM_AUTHOR:
+            raise ForumError(f"'{SYSTEM_AUTHOR}' is reserved.")
+        rows.append((agent_id, _text(a.get("display_name", ""), "display_name"),
+                     a.get("seed_id", ""), json.dumps(a.get("modifiers", {})),
+                     a.get("personality_prompt", "")))
+    with connect(write=True) as conn:
+        conn.executemany(
+            "INSERT INTO agents VALUES (?,?,?,?,?) ON CONFLICT (agent_id) DO UPDATE SET "
+            "display_name = excluded.display_name, seed_id = excluded.seed_id, "
+            "modifiers = excluded.modifiers, personality_prompt = excluded.personality_prompt",
+            rows)
+    return len(rows)
+
+
+def list_agents() -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM agents ORDER BY agent_id")
+        return [{**dict(r), "modifiers": json.loads(r["modifiers"])} for r in rows]
+
 
 def system_post(thread_id: int, body: str, citations: list[str] | None = None,
                 close: bool = False) -> dict:
