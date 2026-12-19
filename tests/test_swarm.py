@@ -147,10 +147,33 @@ def test_weighted_brings_back_the_agent_that_was_answered():
 
 def test_weighted_keeps_tones_and_archetypes_mixed():
     t = store.create_thread("ann", "A claim", "body", ["PMID:1"])["thread_id"]  # builder, warm
-    scores = weighted.weights(board(running=["ann"]))
+    scores = weighted.weights(board())
     # bob shares ann's archetype, cy her tone, dee neither
-    assert scores["dee"]["variety"] > scores["bob"]["variety"] == scores["cy"]["variety"]
+    assert scores["cy"]["tone"] < 1 < scores["dee"]["tone"] == scores["bob"]["tone"]
+    assert scores["bob"]["archetype"] < 1 < scores["dee"]["archetype"] == scores["cy"]["archetype"]
     assert t
+
+
+def test_weighted_counts_a_running_agent_as_the_posts_it_will_write():
+    scores = weighted.weights(board(running=["ann"]))  # nothing posted yet: ann is builder, warm
+    assert scores["cy"]["tone"] < 1 < scores["dee"]["tone"]
+    assert scores["bob"]["archetype"] < 1 < scores["dee"]["archetype"]
+
+
+def test_weighted_evens_out_tones_and_archetypes_over_many_sessions():
+    """A forum that starts lopsided (one voice wrote everything) ends close to even."""
+    state, rng = board(), random.Random(3)
+    state["posts"] = [{"id": i, "thread_id": 1, "author": "ann"} for i in range(40)]
+    state["threads"] = [{"id": 1, "author": "ann", "status": "OPEN"}]
+    by_id = {a["agent_id"]: a for a in state["agents"]}
+    for _ in range(300):
+        chosen, _ = weighted.pick(state, rng)
+        state["starts"].append(chosen)
+        state["posts"] += [{"id": len(state["posts"]) + i, "thread_id": 1, "author": chosen}
+                           for i in range(2)]
+    for key in ("tone", "seed_id"):
+        share = Counter(by_id[p["author"]][key] for p in state["posts"])
+        assert max(share.values()) / min(share.values()) < 1.15
 
 
 def test_weighted_rests_an_agent_that_has_just_run():
