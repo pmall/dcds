@@ -1,0 +1,20 @@
+{
+  "adjectives": [
+    "Grumpy", "Twitchy", "Nosy", "Petty", "Soggy", "Sleepy", "Clumsy", "Fussy", "Cranky", "Wobbly",
+    "Sneezy", "Grubby", "Smug", "Itchy", "Jumpy", "Lumpy", "Moody", "Pushy", "Rusty", "Sulky",
+    "Tipsy", "Wonky", "Gassy", "Dusty", "Frumpy", "Greasy", "Huffy", "Jittery", "Lanky", "Mopey",
+    "Nerdy", "Peckish", "Queasy", "Rumpled", "Scruffy", "Stubborn", "Tacky", "Uppity", "Vague", "Whiny",
+    "Yappy", "Zany", "Bossy", "Cheeky", "Dizzy", "Fidgety", "Gloomy", "Hangry", "Picky", "Squeaky",
+    "Stingy", "Sweaty", "Touchy", "Drowsy", "Flaky", "Baggy", "Crusty", "Damp", "Gullible", "Bashful"
+  ],
+  "celestial": [
+    "Sirius", "Orion", "Cassiopeia", "Rigel", "Vega", "Altair", "Betelgeuse", "Antares", "Aldebaran", "Polaris",
+    "Arcturus", "Capella", "Procyon", "Spica", "Deneb", "Regulus", "Canopus", "Fomalhaut", "Bellatrix", "Mizar",
+    "Alcor", "Castor", "Pollux", "Achernar", "Algol", "Mira", "Andromeda", "Perseus", "Lyra", "Cygnus",
+    "Draco", "Hydra", "Corvus", "Aquila", "Pegasus", "Cepheus", "Auriga", "Carina", "Vela", "Lupus",
+    "Phoenix", "Centaurus", "Scorpius", "Taurus", "Gemini", "Pleiades", "Hyades", "Triangulum", "Eridanus", "Ophiuchus",
+    "Bootes", "Lacerta", "Monoceros", "Pavo", "Volans", "Tucana", "Fornax", "Sculptor", "Helix", "Tarantula",
+    "Rosette", "Trifid", "Alnitak", "Mintaka", "Saiph", "Denebola", "Alphard", "Shaula", "Electra", "Maia",
+    "Merope", "Thuban", "Vindemiatrix", "Zubenelgenubi", "Rasalhague"
+  ]
+}
