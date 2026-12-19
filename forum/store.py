@@ -51,12 +51,6 @@ CREATE TABLE IF NOT EXISTS votes (
     effort    TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (thread_id, agent_id)
 );
-CREATE TABLE IF NOT EXISTS sessions (
-    id         INTEGER PRIMARY KEY,
-    agent_id   TEXT NOT NULL,
-    started_at TEXT NOT NULL,
-    ended_at   TEXT
-);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, thread_id UNINDEXED);
 """
 
@@ -344,51 +338,19 @@ def system_post(thread_id: int, body: str, citations: list[str] | None = None,
     return {"thread_id": thread_id, "post_id": post_id, "status": "CLOSED" if close else "OPEN"}
 
 
-# ------------------------------------------------------------------ sessions (the swarm)
+# ------------------------------------------------------------------ the swarm
 
-def board(conn) -> dict:
-    """What a picker decides from: every agent, thread, post (without its text) and session,
-    oldest first. A session with no `ended_at` is running."""
-    agents = [{**dict(r), "modifiers": json.loads(r["modifiers"] or "{}")}
-              for r in conn.execute("SELECT * FROM agents ORDER BY agent_id")]
-    for a in agents:
-        a["tone"] = a["modifiers"].get("social_register", "")
-    return {
-        "agents": agents,
-        "threads": [dict(r) for r in conn.execute("SELECT id, author, status FROM threads")],
-        "posts": [dict(r) for r in conn.execute(
-            "SELECT id, thread_id, author FROM posts ORDER BY id")],
-        "sessions": [dict(r) for r in conn.execute(
-            "SELECT id, agent_id, ended_at FROM sessions ORDER BY id")],
-    }
-
-
-def start_session(choose) -> dict:
-    """Pick an agent and mark it as running, in one transaction, so two jobs that start at
-    the same time never get the same agent. `choose(board)` returns (agent_id, details);
-    the details come back untouched, for the log."""
-    with connect(write=True) as conn:
-        state = board(conn)
-        agent_id, details = choose(state)
-        agent = next((a for a in state["agents"] if a["agent_id"] == agent_id), None)
-        if agent is None:
-            raise ForumError(f"Unknown agent '{agent_id}': it is not registered in this forum.")
-        if any(s["agent_id"] == agent_id and s["ended_at"] is None for s in state["sessions"]):
-            raise ForumError(f"Agent '{agent_id}' is already running a session.")
-        session_id = conn.execute("INSERT INTO sessions (agent_id, started_at) VALUES (?, ?)",
-                                  (agent_id, _now())).lastrowid
-    return {"session_id": session_id, "agent": agent, "details": details}
-
-
-def end_session(session_id: int) -> None:
-    with connect(write=True) as conn:
-        conn.execute("UPDATE sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL",
-                     (_now(), session_id))
-
-
-def end_open_sessions() -> int:
-    """End every session still marked as running: the ones a killed swarm left behind.
-    One swarm per forum, so nothing that really runs is open when a swarm starts."""
-    with connect(write=True) as conn:
-        return conn.execute("UPDATE sessions SET ended_at = ? WHERE ended_at IS NULL",
-                            (_now(),)).rowcount
+def board() -> dict:
+    """What a picker decides from: every agent, thread and post (without its text), oldest
+    first. A plain read: it takes no write lock, so it never makes an agent wait."""
+    with connect() as conn:
+        agents = [{**dict(r), "modifiers": json.loads(r["modifiers"] or "{}")}
+                  for r in conn.execute("SELECT * FROM agents ORDER BY agent_id")]
+        for a in agents:
+            a["tone"] = a["modifiers"].get("social_register", "")
+        return {
+            "agents": agents,
+            "threads": [dict(r) for r in conn.execute("SELECT id, author, status FROM threads")],
+            "posts": [dict(r) for r in conn.execute(
+                "SELECT id, thread_id, author FROM posts ORDER BY id")],
+        }

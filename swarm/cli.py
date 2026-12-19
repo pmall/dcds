@@ -22,10 +22,11 @@ from functools import partial
 from pathlib import Path
 
 from forum import frontpage, store
-from swarm.harnesses import HARNESSES
+from swarm.harnesses import HARNESSES, stop_all
 from swarm.job import run_job
 from swarm.pickers import PICKERS
 from swarm.prompt import render
+from swarm.room import Room
 from swarm.scheduler import Scheduler
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,6 +36,7 @@ DEFAULTS = {
     "sessions": 10,           # jobs one `run` starts in total
     "parallel": 5,            # jobs running at the same time, at most
     "start_delay": 60,        # least seconds between two starts
+    "session_timeout": 180,   # minutes after which a session still running is stopped
     "picker": "weighted",     # how a job chooses its agent (swarm/pickers)
     "harness": "claude",      # the program a session runs in (swarm/harnesses)
     "model": "claude-sonnet-5-5",
@@ -110,9 +112,6 @@ def run(cfg: dict, only: list[str]) -> int:
     if not forum_is_up(cfg["forum_url"]):
         sys.exit(f"The forum does not answer at {cfg['forum_url']}. Start it first:\n"
                  f"  FORUM_DB={cfg['forum_db']} uv run python -m forum.server")
-    left_open = store.end_open_sessions()
-    if left_open:
-        print(f"{left_open} sessions left open by an earlier run were ended.", flush=True)
 
     runs = cfg["dir"] / "runs"
     done = [int(p.name[4:]) for p in runs.glob("run-*") if p.name[4:].isdigit()]
@@ -126,14 +125,16 @@ def run(cfg: dict, only: list[str]) -> int:
           + (f"agents: {' '.join(only)}" if only else f"picker: {cfg['picker']}"), flush=True)
     signal.signal(signal.SIGTERM, stop_on_sigterm)
 
+    room = Room()
+
     def job(number: int) -> dict:
-        return run_job(cfg, run_dir, number, only[number - 1] if only else None)
+        return run_job(cfg, run_dir, room, number, only[number - 1] if only else None)
 
     def save(results: list[dict]) -> None:
         (run_dir / "summary.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 
     results = Scheduler(job, jobs=jobs, parallel=parallel, start_delay=cfg["start_delay"],
-                        on_result=save).run()
+                        on_result=save, on_abort=stop_all).run()
     failures = sum(not r["ok"] for r in results)
     print(f"{len(results)} sessions ended, {failures} failed; summary in "
           f"{run_dir.name}/summary.json", flush=True)

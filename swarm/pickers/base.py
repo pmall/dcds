@@ -1,7 +1,9 @@
 """What every picker shares.
 
 A picker is a function `pick(board, rng) -> (agent_id, details)`. `board` is the forum as
-`forum.store.board` returns it: agents, threads, posts and sessions, oldest first. `rng` is
+`forum.store.board` returns it (agents, threads, posts, oldest first) plus, from the
+swarm's room, `running` (agent ids in a session now) and `starts` (agent ids in the order
+they were started in this run). `rng` is
 a `random.Random`. `details` is a small dict saying why, kept in the run's summary."""
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ class NoAgent(RuntimeError):
 
 def free_agents(board: dict) -> list[dict]:
     """The agents that are not running a session right now."""
-    running = {s["agent_id"] for s in board["sessions"] if s["ended_at"] is None}
+    running = set(board["running"])
     free = [a for a in board["agents"] if a["agent_id"] not in running]
     if not free:
         raise NoAgent("no agent is free: all of them are running")

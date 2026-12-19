@@ -6,8 +6,9 @@ returns a dict with an "ok" key. Jobs wait in a queue (see queues.py) and are nu
 from 1 in the order they were queued.
 
 A job that ends is collected at once; only starts wait. Ctrl-C starts no new job and lets
-the running ones end, and so do `max_failures` failed jobs in a row, so a broken setup
-does not burn through the whole queue.
+the running ones end; a second Ctrl-C calls `on_abort`, which must make them end now.
+`max_failures` failed jobs in a row also stop new starts, so a broken setup does not burn
+through the whole queue.
 """
 from __future__ import annotations
 
@@ -21,7 +22,8 @@ from swarm.queues import MemoryQueue, Queue
 class Scheduler:
     def __init__(self, run_job: Callable[[int], dict], jobs: int = 10, parallel: int = 5,
                  start_delay: float = 60, queue: Queue | None = None, max_failures: int = 3,
-                 on_result: Callable[[list[dict]], None] | None = None) -> None:
+                 on_result: Callable[[list[dict]], None] | None = None,
+                 on_abort: Callable[[], None] | None = None) -> None:
         self.run_job = run_job
         self.jobs = jobs
         self.parallel = max(1, parallel)
@@ -29,6 +31,7 @@ class Scheduler:
         self.queue = queue if queue is not None else MemoryQueue()
         self.max_failures = max_failures
         self.on_result = on_result  # called with every result so far, each time a job ends
+        self.on_abort = on_abort    # called on a second interrupt: stop the running jobs
 
     def run(self) -> list[dict]:
         """Run every job and return their results, in the order the jobs ended."""
@@ -42,12 +45,13 @@ class Scheduler:
 
         def collect(future) -> None:
             nonlocal failed_in_a_row, stopping
-            number = running.pop(future)
+            number = running[future]
             try:
-                result = future.result()
+                result = future.result()  # an interrupt here leaves the job in `running`
             except Exception as e:  # the job itself broke
                 result = {"job": number, "ok": False, "error": repr(e)}
                 print(f"[{number}] could not run: {e!r}", flush=True)
+            del running[future]
             self.queue.done(number)
             results.append(result)
             if self.on_result:
@@ -80,8 +84,15 @@ class Scheduler:
                     else:
                         time.sleep(due)
             except KeyboardInterrupt:
-                print("Interrupted: no new job starts; waiting for the running ones to end.",
-                      flush=True)
-                for future in list(running):
-                    collect(future)
+                print("Interrupted: no new job starts; waiting for the running ones to end "
+                      "(interrupt again to stop them now).", flush=True)
+                try:
+                    for future in list(running):
+                        collect(future)
+                except KeyboardInterrupt:
+                    print("Interrupted again: stopping the running jobs.", flush=True)
+                    if self.on_abort:
+                        self.on_abort()
+                    for future in list(running):
+                        collect(future)
         return results

@@ -1,4 +1,6 @@
+import os
 import random
+import signal
 import threading
 import time
 from collections import Counter
@@ -7,9 +9,10 @@ import pytest
 
 from forum import store
 from swarm import job
-from swarm.harnesses import HARNESSES, Harness
+from swarm.harnesses import HARNESSES, Harness, Session, stop_all
 from swarm.pickers import PICKERS, NoAgent, uniform, weighted
 from swarm.queues import MemoryQueue
+from swarm.room import Room
 from swarm.scheduler import Scheduler
 
 AGENTS = [("ann", "builder", "warm"), ("bob", "builder", "blunt"),
@@ -25,13 +28,12 @@ def db(tmp_path, monkeypatch):
                       for i, seed, tone in AGENTS])
 
 
-def board():
-    with store.connect() as conn:
-        return store.board(conn)
+def board(running=(), starts=()):
+    return {**store.board(), "running": list(running), "starts": list(starts)}
 
 
-def draws(n=4000):
-    state, rng = board(), random.Random(1)
+def draws(n=4000, **room):
+    state, rng = board(**room), random.Random(1)
     return Counter(weighted.pick(state, rng)[0] for _ in range(n))
 
 
@@ -91,25 +93,36 @@ def test_scheduler_stops_after_failures_in_a_row_and_uses_the_queue_it_is_given(
 # ------------------------------------------------------------------ pickers
 
 def test_pickers_never_pick_a_running_agent():
-    for name in ("ann", "bob", "cy"):
-        store.start_session(lambda b, name=name: (name, {}))
+    state = board(running=["ann", "bob", "cy"])
     for pick in PICKERS.values():
-        assert {pick(board(), random.Random(i))[0] for i in range(20)} == {"dee"}
-    store.start_session(lambda b: ("dee", {}))
+        assert {pick(state, random.Random(i))[0] for i in range(20)} == {"dee"}
     with pytest.raises(NoAgent):
-        uniform.pick(board(), random.Random())
+        uniform.pick(board(running=["ann", "bob", "cy", "dee"]), random.Random())
 
 
-def test_start_session_refuses_a_running_agent_and_end_frees_it():
-    first = store.start_session(lambda b: ("ann", {"why": "test"}))
-    assert first["agent"]["tone"] == "warm" and first["details"] == {"why": "test"}
-    with pytest.raises(store.ForumError):
-        store.start_session(lambda b: ("ann", {}))
-    with pytest.raises(store.ForumError):
-        store.start_session(lambda b: ("nobody", {}))
-    store.end_session(first["session_id"])
-    store.start_session(lambda b: ("ann", {}))
-    assert store.end_open_sessions() == 1 and store.end_open_sessions() == 0
+def test_room_refuses_a_running_agent_and_leaving_frees_it():
+    room = Room()
+    agent, details = room.enter(lambda b: ("ann", {"why": "test"}))
+    assert agent["tone"] == "warm" and details == {"why": "test"}
+    seen = {}
+    with pytest.raises(ValueError):
+        room.enter(lambda b: (seen.update(b) or "ann", {}))
+    assert seen["running"] == ["ann"] and seen["starts"] == ["ann"]
+    with pytest.raises(ValueError):
+        room.enter(lambda b: ("nobody", {}))
+    room.leave("ann")
+    room.enter(lambda b: ("ann", {}))
+    assert room.running() == ["ann"]
+
+
+def test_jobs_starting_together_never_share_an_agent():
+    room, got = Room(), []
+    pick = lambda b: PICKERS["weighted"](b, random.Random())
+    workers = [threading.Thread(target=lambda: got.append(room.enter(pick)[0]["agent_id"]))
+               for _ in range(4)]
+    [w.start() for w in workers]
+    [w.join() for w in workers]
+    assert sorted(got) == ["ann", "bob", "cy", "dee"]
 
 
 def test_weighted_is_even_on_an_empty_forum():
@@ -134,20 +147,17 @@ def test_weighted_brings_back_the_agent_that_was_answered():
 
 def test_weighted_keeps_tones_and_archetypes_mixed():
     t = store.create_thread("ann", "A claim", "body", ["PMID:1"])["thread_id"]  # builder, warm
-    store.start_session(lambda b: ("ann", {}))
-    scores = weighted.weights(board())
+    scores = weighted.weights(board(running=["ann"]))
     # bob shares ann's archetype, cy her tone, dee neither
     assert scores["dee"]["variety"] > scores["bob"]["variety"] == scores["cy"]["variety"]
     assert t
 
 
 def test_weighted_rests_an_agent_that_has_just_run():
-    store.end_session(store.start_session(lambda b: ("ann", {}))["session_id"])
-    assert weighted.weights(board())["ann"]["rest"] == 0
-    assert "ann" not in draws(500)
-    for name in ("bob", "cy", "dee", "bob", "cy", "dee"):
-        store.end_session(store.start_session(lambda b, name=name: (name, {}))["session_id"])
-    assert weighted.weights(board())["ann"]["rest"] > 0.7
+    assert weighted.weights(board(starts=["ann"]))["ann"]["rest"] == 0
+    assert "ann" not in draws(500, starts=["ann"])
+    later = ["ann", "bob", "cy", "dee", "bob", "cy", "dee"]
+    assert weighted.weights(board(starts=later))["ann"]["rest"] > 0.7
 
 
 # ------------------------------------------------------------------ job
@@ -176,11 +186,62 @@ def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     cfg = {"picker": "weighted", "harness": "fake", "model": "m", "effort": "", "slogan": "",
            "question": "Find something new.", "template": template, "vault_description": template,
            "forum_url": "http://x/mcp",
-           "mcp_servers": {"pubmed": "http://p/mcp"}}
-    summary = job.run_job(cfg, tmp_path, 1, "ann")
+           "mcp_servers": {"pubmed": "http://p/mcp"}, "session_timeout": 1}
+    room = Room()
+    summary = job.run_job(cfg, tmp_path, room, 1, "ann")
     assert summary["ok"] and summary["agent_id"] == "ann" and summary["pick"]["picker"] == "asked for"
     prompt = (tmp_path / "001-ann.prompt.md").read_text()
     assert "You are Ann. Curious." in prompt and "Replies to you" in prompt and "from Bob" in prompt
-    picked = job.run_job(cfg, tmp_path, 2)
+    picked = job.run_job(cfg, tmp_path, room, 2)
     assert picked["ok"] and picked["pick"]["picker"] == "weighted"
-    assert all(s["ended_at"] for s in board()["sessions"]) and len(board()["sessions"]) == 2
+    assert room.running() == []
+
+
+class SlowHarness(FakeHarness):
+    name = "slow"
+
+    def command(self, s):
+        return ["sleep", "30"], s.run_dir
+
+    def outcome(self, events, s):
+        return {"ok": True, "turns": 0, "cost_usd": 0.0, "tool_calls": {}, "error": None}
+
+
+def slow_session(tmp_path, stem, timeout=None):
+    return Session(stem=stem, prompt="", model="m", effort="", mcp_servers={},
+                   run_dir=tmp_path, timeout=timeout)
+
+
+def test_a_session_that_lasts_too_long_is_stopped(tmp_path):
+    began = time.monotonic()
+    result = SlowHarness().run(slow_session(tmp_path, "slow", timeout=0.2))
+    assert not result["ok"] and "still running" in result["error"]
+    assert time.monotonic() - began < 5
+
+
+def test_a_failing_job_still_frees_its_agent(tmp_path, monkeypatch):
+    monkeypatch.setitem(HARNESSES, "fake", FakeHarness())
+    room = Room()
+    with pytest.raises(KeyError):  # no template in this campaign: the job breaks after the pick
+        job.run_job({"picker": "uniform", "harness": "fake"}, tmp_path, room, 1)
+    assert room.running() == []
+
+
+def test_a_second_interrupt_stops_the_running_sessions(tmp_path):
+    """The scheduler lets running jobs end on the first interrupt; on the second it calls
+    on_abort, and stop_all kills the sessions."""
+    harness, results = SlowHarness(), []
+
+    def work(number):
+        return harness.run(slow_session(tmp_path, f"job{number}"))
+
+    def interrupt_twice():
+        for _ in range(2):  # a real signal, as Ctrl-C sends: it wakes the waiting main thread
+            time.sleep(0.3)
+            os.kill(os.getpid(), signal.SIGINT)
+
+    threading.Thread(target=interrupt_twice).start()
+    began = time.monotonic()
+    results = Scheduler(work, jobs=5, parallel=2, start_delay=0, on_abort=stop_all).run()
+    assert time.monotonic() - began < 10
+    assert len(results) == 2 and all("interrupted" in r["error"] for r in results)

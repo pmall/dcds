@@ -8,7 +8,10 @@ prints in `<stem>.jsonl`, then read the outcome from that file.
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -23,6 +26,7 @@ class Session:
     effort: str
     mcp_servers: dict    # name -> {"url": ..., "headers": {...}}
     run_dir: Path
+    timeout: float | None = None  # seconds a session may last; None for no limit
 
 
 class Harness:
@@ -45,18 +49,54 @@ class Harness:
     def run(self, session: Session) -> dict:
         cmd, cwd = self.command(session)
         log_path = session.run_dir / f"{session.stem}.jsonl"
+        stopped = None
         with open(log_path, "w", encoding="utf-8") as log:
-            code = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL,
-                                  stdout=log, stderr=subprocess.STDOUT).returncode
+            # A process group of its own: Ctrl-C in the terminal reaches the swarm only, so
+            # a running session ends its work; and a stop reaches everything it started.
+            proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log,
+                                    stderr=subprocess.STDOUT, start_new_session=True)
+            with _LOCK:
+                _RUNNING.add(proc)
+            try:
+                code = proc.wait(timeout=session.timeout)
+            except subprocess.TimeoutExpired:
+                _kill(proc)
+                code = proc.wait()
+                stopped = f"stopped: still running after {session.timeout / 60:.0f} min"
+            finally:
+                with _LOCK:
+                    _RUNNING.discard(proc)
         lines = log_path.read_text(encoding="utf-8").splitlines()
         result = self.outcome(_events(lines), session)
-        result["ok"] = code == 0 and result["ok"]
+        result["ok"] = code == 0 and result["ok"] and not stopped
         if result["ok"]:
             result["error"] = None
+        elif stopped or code < 0:
+            result["error"] = stopped or "stopped: the swarm was interrupted"
         elif not result.get("error"):  # nothing structured: the last line the program printed
             result["error"] = next((l for l in reversed(lines) if l.strip()),
                                    f"exit code {code}")[:300]
         return result
+
+
+_RUNNING: set[subprocess.Popen] = set()
+_LOCK = threading.Lock()
+
+
+def _kill(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)  # the session and whatever it started
+    except ProcessLookupError:
+        pass
+
+
+def stop_all() -> int:
+    """Kill every session running in this process; returns how many."""
+    with _LOCK:
+        procs = list(_RUNNING)
+    for proc in procs:
+        _kill(proc)
+    return len(procs)
 
 
 def _events(lines: list[str]) -> Iterator[dict]:
