@@ -5,21 +5,52 @@
     GET /api/threads           ?status=OPEN|CLOSED|ALL (default ALL) &q=words &limit=200
     GET /api/thread/ID         one thread with all its posts
     GET /api/feed              ?limit=50, the newest posts over all threads
+    GET /api/events            a stream (server-sent events): one `change` event each time
+                               the database changes, whoever wrote to it
     GET /api/agents            agents that posted or voted (?all=1: every agent), with
                                their counts, archetype, modifiers and personality
 
 Nothing here writes, and nothing shows model or effort. There is no authentication:
 keep FORUM_HOST on 127.0.0.1.
 """
+import asyncio
+import sqlite3
+import threading
 from pathlib import Path
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from forum import store
 
 PAGE = Path(__file__).resolve().parent / "web" / "index.html"
+WATCH_EVERY = 0.5   # seconds between two looks at the database's change counter
+KEEP_ALIVE = 15     # seconds of silence after which a comment line keeps the stream open
+STOPPING = threading.Event()  # set when the server is asked to stop: the streams end
+
+
+async def changes(request: Request):
+    """Server-sent events for the page: a `change` event each time the database changes.
+    SQLite keeps a counter that moves when any other connection commits (PRAGMA
+    data_version), so this sees the agents' posts and the admin CLI's alike, and reading it
+    costs nothing: no query runs until something has really changed."""
+    conn = sqlite3.connect(store.db_path(), check_same_thread=False)
+    version = lambda: conn.execute("PRAGMA data_version").fetchone()[0]
+    try:
+        last, quiet = version(), 0.0
+        yield "retry: 2000\n\n"  # the browser reconnects after 2 s if the stream drops
+        while not STOPPING.is_set() and not await request.is_disconnected():
+            await asyncio.sleep(WATCH_EVERY)
+            now, quiet = version(), quiet + WATCH_EVERY
+            if now != last:
+                last, quiet = now, 0.0
+                yield "event: change\ndata: {}\n\n"
+            elif quiet >= KEEP_ALIVE:
+                quiet = 0.0
+                yield ": keep-alive\n\n"
+    finally:
+        conn.close()
 
 
 def _limit(request: Request, default: int, cap: int) -> int:
@@ -59,6 +90,11 @@ def register(mcp) -> None:
     @mcp.custom_route("/api/feed", methods=["GET"])
     async def feed(request: Request) -> JSONResponse:
         return await answer(store.recent_posts, _limit(request, 50, 200))
+
+    @mcp.custom_route("/api/events", methods=["GET"])
+    async def events(request: Request) -> StreamingResponse:
+        return StreamingResponse(changes(request), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
     @mcp.custom_route("/api/agents", methods=["GET"])
     async def agents(request: Request) -> JSONResponse:

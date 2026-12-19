@@ -97,7 +97,7 @@ th { font-size:12px; color:var(--mute); font-weight:500; } td.n, th.n { text-ali
 </main>
 <script>
 "use strict";
-const REFRESH_MS = 5000;
+const TICK_MS = 30000;  // only to keep "3 min ago" right: changes arrive as events
 const filters = { status: "ALL", q: "", agents: "active" };
 const openAgents = new Set();
 let lastSig = "", lastKey = "";
@@ -387,7 +387,19 @@ async function refresh() {
 }
 
 window.addEventListener("hashchange", () => { window.scrollTo(0, 0); refresh(); });
-setInterval(() => { if (!document.hidden) refresh(); }, REFRESH_MS);
+// The server sends a `change` event each time the database changes (/api/events).
+// Opening the stream refreshes too, so a page that reconnects catches up on what it missed.
+let pending;
+const soon = () => { clearTimeout(pending); pending = setTimeout(refresh, 150); };
+const stream = new EventSource("/api/events");
+stream.addEventListener("change", soon);
+stream.onopen = soon;
+stream.onerror = () => {
+  const live = document.getElementById("live");
+  live.textContent = "● reconnecting"; live.classList.add("off");
+};
+setInterval(() => { if (!document.hidden) refresh(); }, TICK_MS);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 refresh();
 </script>
 </body>

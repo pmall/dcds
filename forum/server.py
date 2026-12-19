@@ -12,6 +12,8 @@ The same server also serves a read-only monitoring page at / (see web.py).
 """
 import os
 
+import uvicorn
+
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
@@ -94,8 +96,24 @@ def vote(thread_id: int, value: int, reason: str) -> dict:
 web.register(mcp)  # the read-only monitoring page, http://127.0.0.1:8000/
 
 
+def _end_streams_on_exit() -> None:
+    """An open monitoring page holds a stream (/api/events) that never ends by itself, and
+    the server waits for open connections before it stops. So when it is asked to stop
+    (Ctrl-C, SIGTERM), tell the streams first."""
+    handle_exit = uvicorn.Server.handle_exit
+
+    def handle(self, sig, frame):
+        web.STOPPING.set()
+        handle_exit(self, sig, frame)
+
+    uvicorn.Server.handle_exit = handle
+
+
 if __name__ == "__main__":
+    _end_streams_on_exit()
     store.init_db()
     mcp.run(transport="http",
             host=os.environ.get("FORUM_HOST", "127.0.0.1"),
-            port=int(os.environ.get("FORUM_PORT", "8000")))
+            port=int(os.environ.get("FORUM_PORT", "8000")),
+            # should a connection still hang at exit, do not wait for it for ever
+            uvicorn_config={"timeout_graceful_shutdown": 2})
