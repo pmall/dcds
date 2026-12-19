@@ -211,7 +211,7 @@ def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     cfg = {"picker": "weighted", "harness": "fake", "model": "m", "effort": "", "slogan": "",
            "question": "Find something new.", "template": template, "vault_description": template,
            "forum_url": "http://x/mcp",
-           "mcp_servers": {"pubmed": "http://p/mcp"}, "session_timeout": 1}
+           "mcp_servers": {"pubmed": {"url": "http://p/mcp"}}, "session_timeout": 1}
     room = Room()
     summary = job.run_job(cfg, tmp_path, room, 1, "ann")
     assert summary["ok"] and summary["agent_id"] == "ann" and summary["pick"]["picker"] == "asked for"
@@ -220,6 +220,21 @@ def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     picked = job.run_job(cfg, tmp_path, room, 2)
     assert picked["ok"] and picked["pick"]["picker"] == "weighted"
     assert room.running() == []
+
+
+def test_mcp_servers_take_a_url_or_a_url_with_headers_from_the_environment():
+    from swarm.cli import mcp_servers
+    declared = {"pubmed": "http://p/mcp",
+                "archive": {"url": "http://a/mcp", "headers": {"Authorization": "Bearer ${KEY}"}}}
+    assert mcp_servers(declared, {"KEY": "s3cret"}) == {
+        "pubmed": {"url": "http://p/mcp"},
+        "archive": {"url": "http://a/mcp", "headers": {"Authorization": "Bearer s3cret"}}}
+    for bad in (declared,                                # KEY is not set
+                {"forum": "http://x/mcp"},               # the forum's own name
+                {"x": {"headers": {}}},                  # no url
+                {"x": {"url": "http://x", "key": "k"}}): # an unknown setting
+        with pytest.raises(SystemExit):
+            mcp_servers(bad, {})
 
 
 class SlowHarness(FakeHarness):

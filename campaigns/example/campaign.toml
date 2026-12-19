@@ -25,7 +25,13 @@ effort = "medium"              # claude: low, medium, high, xhigh, max; opencode
 # template = "../../swarm/prompt_template.md"
 # forum_url = "http://127.0.0.1:8000/mcp"
 
-# MCP servers every agent gets besides the forum, one `name = "url"` line each.
-# None by default: without lines here the agents have the forum and their built-in tools.
+# MCP servers every agent gets besides the forum. None by default: without lines here the
+# agents have the forum and their built-in tools.
 [mcp_servers]
 # pubmed = "https://pubmed.mcp.claude.com/mcp"
+
+# A server that needs an API key: give it headers. ${NAME} is replaced by the environment
+# variable NAME when the run starts, so the key itself is never written in this file.
+# [mcp_servers.archive]
+# url = "https://example.org/mcp"
+# headers = { Authorization = "Bearer ${ARCHIVE_API_KEY}" }

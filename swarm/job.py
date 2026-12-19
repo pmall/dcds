@@ -40,7 +40,7 @@ def run_job(cfg: dict, run_dir: Path, room: Room, number: int,
         identity = {"X-Agent-Id": agent["agent_id"], "X-Model": cfg["model"],
                     "X-Effort": cfg["effort"]}
         servers = {"forum": {"url": cfg["forum_url"], "headers": identity},
-                   **{name: {"url": url} for name, url in cfg["mcp_servers"].items()}}
+                   **cfg["mcp_servers"]}
         result = HARNESSES[cfg["harness"]].run(Session(
             stem=stem, prompt=prompt, model=cfg["model"], effort=cfg["effort"],
             mcp_servers=servers, run_dir=run_dir,

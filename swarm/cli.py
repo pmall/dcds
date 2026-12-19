@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import signal
 import sys
 import tomllib
@@ -44,7 +45,7 @@ DEFAULTS = {
     "vault_description": str(ROOT / "vaults" / "bpgraph.md"),
     "template": str(ROOT / "swarm" / "prompt_template.md"),
     "forum_url": "http://127.0.0.1:8000/mcp",
-    "mcp_servers": {},        # name -> url, what agents get besides the forum: none by default
+    "mcp_servers": {},        # what agents get besides the forum (see mcp_servers below)
 }
 
 
@@ -62,8 +63,36 @@ def load_campaign(directory: Path) -> dict:
     return cfg
 
 
+def mcp_servers(declared: dict, env: dict | None = None) -> dict:
+    """The campaign's [mcp_servers] table as name -> {"url": ..., "headers": {...}}.
+
+    A server is declared as a URL, or as a table with `url` and `headers` when it needs an
+    API key. A header value may hold ${NAME}, replaced by that environment variable, so
+    that a key is never written in the campaign file."""
+    env = os.environ if env is None else env
+    servers = {}
+    for name, server in declared.items():
+        if name == "forum":
+            sys.exit("mcp_servers: 'forum' is the forum itself; pick another name.")
+        if isinstance(server, str):
+            server = {"url": server}
+        if not isinstance(server, dict) or not isinstance(server.get("url"), str) \
+                or set(server) - {"url", "headers"}:
+            sys.exit(f"mcp_servers.{name} must be a URL, or a table with `url` and `headers`.")
+        headers = {}
+        for key, value in server.get("headers", {}).items():
+            missing = [v for v in re.findall(r"\$\{(\w+)\}", str(value)) if v not in env]
+            if missing:
+                sys.exit(f"mcp_servers.{name}: the environment variable {missing[0]} is not set.")
+            headers[key] = re.sub(r"\$\{(\w+)\}", lambda m: env[m.group(1)], str(value))
+        servers[name] = {"url": server["url"], **({"headers": headers} if headers else {})}
+    return servers
+
+
 def settle(cfg: dict) -> None:
-    """Check the picker and the harness, once the command line has had its say."""
+    """Check the picker, the harness and the MCP servers, once the command line has had its
+    say."""
+    cfg["mcp_servers"] = mcp_servers(cfg["mcp_servers"])
     if cfg["picker"] not in PICKERS:
         sys.exit(f"picker must be one of {sorted(PICKERS)}, not '{cfg['picker']}'.")
     if cfg["harness"] not in HARNESSES:
