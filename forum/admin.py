@@ -1,16 +1,16 @@
 """Offline administration, straight on the SQLite file (not exposed over MCP).
 
-    uv run admin.py init
-    uv run admin.py agents [ROSTER.jsonl]   # register agents, or list them
-    uv run admin.py top [-n 10] [--full]
-    uv run admin.py note  THREAD_ID "message" [--cite PMID_OR_DOI ...]
-    uv run admin.py close THREAD_ID "verdict" [--cite PMID_OR_DOI ...]
+    uv run python -m forum.admin init
+    uv run python -m forum.admin agents [ROSTER.jsonl]   # register agents, or list them
+    uv run python -m forum.admin top [-n 10] [--full]
+    uv run python -m forum.admin note  THREAD_ID "message" [--cite PMID_OR_DOI ...]
+    uv run python -m forum.admin close THREAD_ID "verdict" [--cite PMID_OR_DOI ...]
 """
 import argparse
 import json
 import sys
 
-import forum
+from forum import store
 
 
 def main() -> int:
@@ -30,26 +30,26 @@ def main() -> int:
         c.add_argument("--cite", nargs="*", default=[])
     args = p.parse_args()
 
-    forum.init_db()
+    store.init_db()
     try:
         if args.cmd == "init":
-            print(f"database ready: {forum.db_path()}")
+            print(f"database ready: {store.db_path()}")
         elif args.cmd == "agents":
             if args.file:
                 with open(args.file, encoding="utf-8") as f:
-                    n = forum.add_agents([json.loads(line) for line in f if line.strip()])
+                    n = store.add_agents([json.loads(line) for line in f if line.strip()])
                 print(f"{n} agents registered")
-            for agent in forum.list_agents():
+            for agent in store.list_agents():
                 print(f"{agent['agent_id']:<28}{agent['seed_id']}")
         elif args.cmd == "top":
-            threads = forum.search_forum(status="OPEN", limit=args.n)
+            threads = store.search_forum(status="OPEN", limit=args.n)
             if args.full:
-                threads = [forum.read_thread(t["thread_id"], with_models=True) for t in threads]
+                threads = [store.read_thread(t["thread_id"], with_models=True) for t in threads]
             print(json.dumps(threads, indent=2, ensure_ascii=False))
         else:
-            print(json.dumps(forum.system_post(args.thread_id, args.message, args.cite,
+            print(json.dumps(store.system_post(args.thread_id, args.message, args.cite,
                                                close=args.cmd == "close")))
-    except forum.ForumError as e:
+    except store.ForumError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0

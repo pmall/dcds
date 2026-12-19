@@ -1,4 +1,7 @@
-"""Forum storage and rules on a single SQLite file. No MCP code here."""
+"""Forum storage and rules on a single SQLite file. No MCP code here.
+
+Standard library only, so the swarm can import it without the server's dependencies.
+The database is the file named by FORUM_DB (default forum.db)."""
 from __future__ import annotations
 
 import json
@@ -47,6 +50,12 @@ CREATE TABLE IF NOT EXISTS votes (
     model     TEXT NOT NULL DEFAULT '',
     effort    TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (thread_id, agent_id)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    id         INTEGER PRIMARY KEY,
+    agent_id   TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at   TEXT
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, thread_id UNINDEXED);
 """
@@ -109,7 +118,7 @@ def _text(value: str, name: str) -> str:
     return value.strip()
 
 
-def _agent(conn, agent_id: str) -> str:
+def check_agent(conn, agent_id: str) -> str:
     """Only agents registered in this forum (admin.py agents) may take part."""
     agent_id = _text(agent_id, "agent_id")
     if conn.execute("SELECT 1 FROM agents WHERE agent_id = ?", (agent_id,)).fetchone() is None:
@@ -171,17 +180,6 @@ def search_forum(query: str = "", status: str = "OPEN", limit: int = 20) -> list
     sql += " ORDER BY score DESC, t.updated_at DESC, t.id DESC LIMIT ?"
     with connect() as conn:
         return [dict(r) for r in conn.execute(sql, (*params, max(1, limit)))]
-
-
-def my_messages(agent_id: str) -> list[dict]:
-    sql = f"""SELECT {THREAD_COLUMNS},
-                     (SELECT author FROM posts p WHERE p.thread_id = t.id
-                      ORDER BY p.id DESC LIMIT 1) AS last_post_by
-              FROM threads t
-              WHERE t.id IN (SELECT thread_id FROM posts WHERE author = ?)
-              ORDER BY t.updated_at DESC, t.id DESC"""
-    with connect() as conn:
-        return [dict(r) for r in conn.execute(sql, (_agent(conn, agent_id),))]
 
 
 def read_thread(thread_id: int, with_models: bool = False, with_votes: bool = False,
@@ -268,7 +266,7 @@ def create_thread(agent_id: str, title: str, body: str, citations: list[str],
     title, body = _text(title, "title"), _text(body, "body")
     citations = _citations(citations)
     with connect(write=True) as conn:
-        agent_id = _agent(conn, agent_id)
+        agent_id = check_agent(conn, agent_id)
         now = _now()
         thread_id = conn.execute(
             "INSERT INTO threads (title, author, created_at, updated_at) VALUES (?,?,?,?)",
@@ -282,7 +280,7 @@ def reply(agent_id: str, thread_id: int, body: str, citations: list[str],
           model: str = "", effort: str = "") -> dict:
     body, citations = _text(body, "body"), _citations(citations)
     with connect(write=True) as conn:
-        agent_id = _agent(conn, agent_id)
+        agent_id = check_agent(conn, agent_id)
         _open_thread(conn, thread_id)
         post_id = _add_post(conn, thread_id, agent_id, body, citations, body, model, effort)
     return {"thread_id": thread_id, "post_id": post_id}
@@ -294,7 +292,7 @@ def vote(agent_id: str, thread_id: int, value: int, reason: str,
         raise ForumError("value must be 1 or -1.")
     reason = _text(reason, "reason")  # a vote without a reason is rejected
     with connect(write=True) as conn:
-        agent_id = _agent(conn, agent_id)
+        agent_id = check_agent(conn, agent_id)
         if _open_thread(conn, thread_id)["author"] == agent_id:
             raise ForumError("You cannot vote on a thread you authored.")
         conn.execute("INSERT INTO votes (thread_id, agent_id, value, reason, voted_at, model, effort) "
@@ -344,3 +342,53 @@ def system_post(thread_id: int, body: str, citations: list[str] | None = None,
         if close:
             conn.execute("UPDATE threads SET status = 'CLOSED' WHERE id = ?", (thread_id,))
     return {"thread_id": thread_id, "post_id": post_id, "status": "CLOSED" if close else "OPEN"}
+
+
+# ------------------------------------------------------------------ sessions (the swarm)
+
+def board(conn) -> dict:
+    """What a picker decides from: every agent, thread, post (without its text) and session,
+    oldest first. A session with no `ended_at` is running."""
+    agents = [{**dict(r), "modifiers": json.loads(r["modifiers"] or "{}")}
+              for r in conn.execute("SELECT * FROM agents ORDER BY agent_id")]
+    for a in agents:
+        a["tone"] = a["modifiers"].get("social_register", "")
+    return {
+        "agents": agents,
+        "threads": [dict(r) for r in conn.execute("SELECT id, author, status FROM threads")],
+        "posts": [dict(r) for r in conn.execute(
+            "SELECT id, thread_id, author FROM posts ORDER BY id")],
+        "sessions": [dict(r) for r in conn.execute(
+            "SELECT id, agent_id, ended_at FROM sessions ORDER BY id")],
+    }
+
+
+def start_session(choose) -> dict:
+    """Pick an agent and mark it as running, in one transaction, so two jobs that start at
+    the same time never get the same agent. `choose(board)` returns (agent_id, details);
+    the details come back untouched, for the log."""
+    with connect(write=True) as conn:
+        state = board(conn)
+        agent_id, details = choose(state)
+        agent = next((a for a in state["agents"] if a["agent_id"] == agent_id), None)
+        if agent is None:
+            raise ForumError(f"Unknown agent '{agent_id}': it is not registered in this forum.")
+        if any(s["agent_id"] == agent_id and s["ended_at"] is None for s in state["sessions"]):
+            raise ForumError(f"Agent '{agent_id}' is already running a session.")
+        session_id = conn.execute("INSERT INTO sessions (agent_id, started_at) VALUES (?, ?)",
+                                  (agent_id, _now())).lastrowid
+    return {"session_id": session_id, "agent": agent, "details": details}
+
+
+def end_session(session_id: int) -> None:
+    with connect(write=True) as conn:
+        conn.execute("UPDATE sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL",
+                     (_now(), session_id))
+
+
+def end_open_sessions() -> int:
+    """End every session still marked as running: the ones a killed swarm left behind.
+    One swarm per forum, so nothing that really runs is open when a swarm starts."""
+    with connect(write=True) as conn:
+        return conn.execute("UPDATE sessions SET ended_at = ? WHERE ended_at IS NULL",
+                            (_now(),)).rowcount

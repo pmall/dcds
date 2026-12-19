@@ -2,8 +2,8 @@ import threading
 
 import pytest
 
-import forum
-from forum import ForumError
+from forum import frontpage, store as forum
+from forum.store import ForumError
 
 
 @pytest.fixture(autouse=True)
@@ -107,7 +107,7 @@ def test_only_registered_agents_take_part():
         with pytest.raises(ForumError):
             forum.vote(unknown, tid, 1, "because")
         with pytest.raises(ForumError):
-            forum.my_messages(unknown)
+            frontpage.front_page(unknown)
     with pytest.raises(ForumError):
         forum.add_agents([{"agent_id": "system", "display_name": "System"}])
 
@@ -135,18 +135,6 @@ def test_search_and_ordering():
     assert [t["thread_id"] for t in forum.search_forum("off-target")] == [b]  # reply text
     assert forum.search_forum('"weird (syntax* AND') == []
     assert forum.search_forum("nothing here") == []
-
-
-def test_my_messages():
-    a = new_thread(author="me")
-    b = new_thread(author="other")
-    c = new_thread(author="other")
-    forum.reply("me", b, "reply", ["PMID:4"])
-    forum.reply("other", a, "reply", ["PMID:5"])
-    mine = forum.my_messages("me")
-    assert [t["thread_id"] for t in mine] == [a, b]
-    assert mine[0]["last_post_by"] == "other"
-    assert c not in [t["thread_id"] for t in mine]
 
 
 def test_concurrent_writes():
@@ -199,7 +187,7 @@ def test_monitoring_queries():
 def test_web_pages_are_read_only_and_hide_models():
     from starlette.testclient import TestClient
 
-    import server
+    from forum import server
 
     tid = forum.create_thread("a", "Web <b>title</b>", "body", ["PMID:1"],
                               model="secret-model", effort="max")["thread_id"]

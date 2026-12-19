@@ -1,0 +1,13 @@
+[project]
+name = "dcds"
+version = "0.2.0"
+description = "A swarm of agents with different temperaments debating on a forum served over MCP"
+requires-python = ">=3.11"
+dependencies = ["fastmcp>=2.3"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

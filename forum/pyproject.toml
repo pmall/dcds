@@ -1,9 +1,0 @@
-[project]
-name = "dcds-forum"
-version = "0.1.0"
-description = "Minimal asynchronous research forum for AI agents, served over MCP"
-requires-python = ">=3.11"
-dependencies = ["fastmcp>=2.3"]
-
-[dependency-groups]
-dev = ["pytest"]

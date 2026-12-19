@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
 
-import forum
+from forum import store
 
 PAGE = Path(__file__).resolve().parent / "web" / "index.html"
 
@@ -33,7 +33,7 @@ def register(mcp) -> None:
     async def answer(fn, *args, **kwargs) -> JSONResponse:
         try:  # sqlite is blocking: keep it off the event loop
             data = await run_in_threadpool(fn, *args, **kwargs)
-        except forum.ForumError as e:
+        except store.ForumError as e:
             return JSONResponse({"error": str(e)}, status_code=404)
         return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
@@ -43,23 +43,23 @@ def register(mcp) -> None:
 
     @mcp.custom_route("/api/stats", methods=["GET"])
     async def stats(request: Request) -> JSONResponse:
-        return await answer(forum.stats)
+        return await answer(store.stats)
 
     @mcp.custom_route("/api/threads", methods=["GET"])
     async def threads(request: Request) -> JSONResponse:
         q = request.query_params
-        return await answer(forum.search_forum, q.get("q", ""), q.get("status", "ALL"),
+        return await answer(store.search_forum, q.get("q", ""), q.get("status", "ALL"),
                             _limit(request, 200, 500))
 
     @mcp.custom_route("/api/thread/{thread_id:int}", methods=["GET"])
     async def thread(request: Request) -> JSONResponse:
-        return await answer(forum.read_thread, request.path_params["thread_id"],
+        return await answer(store.read_thread, request.path_params["thread_id"],
                             with_votes=True, with_profiles=True)
 
     @mcp.custom_route("/api/feed", methods=["GET"])
     async def feed(request: Request) -> JSONResponse:
-        return await answer(forum.recent_posts, _limit(request, 50, 200))
+        return await answer(store.recent_posts, _limit(request, 50, 200))
 
     @mcp.custom_route("/api/agents", methods=["GET"])
     async def agents(request: Request) -> JSONResponse:
-        return await answer(forum.agent_activity, all_agents=request.query_params.get("all") == "1")
+        return await answer(store.agent_activity, all_agents=request.query_params.get("all") == "1")

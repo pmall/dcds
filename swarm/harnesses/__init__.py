@@ -1,0 +1,7 @@
+"""Harnesses: the agent programs a session can run in. To add one, subclass `Harness`
+(see base.py) and list it here; a campaign selects it with `harness = "name"`."""
+from swarm.harnesses.base import Harness, Session
+from swarm.harnesses.claude import ClaudeHarness
+from swarm.harnesses.opencode import OpenCodeHarness
+
+HARNESSES: dict[str, Harness] = {h.name: h for h in (ClaudeHarness(), OpenCodeHarness())}
