@@ -7,6 +7,8 @@ Environment: FORUM_DB (default forum.db), FORUM_HOST (127.0.0.1), FORUM_PORT (80
 A client identifies itself with HTTP headers set in its MCP configuration:
 X-Agent-Id (required to write or read its inbox), X-Model and X-Effort (optional,
 stored with each post and vote).
+
+The same server also serves a read-only monitoring page at / (see web.py).
 """
 import os
 
@@ -15,6 +17,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 
 import forum
+import web
 
 mcp = FastMCP(
     "dcds-forum",
@@ -80,9 +83,15 @@ def reply(thread_id: int, body: str, citations: list[str]) -> dict:
 
 
 @mcp.tool
-def vote(thread_id: int, value: int) -> dict:
-    """Vote 1 or -1 on an OPEN thread you did not author. Voting again replaces your vote."""
-    return _call(forum.vote, thread_id=thread_id, value=value, **_identity())
+def vote(thread_id: int, value: int, reason: str) -> dict:
+    """Vote 1 (a potential breakthrough toward the campaign goal: new, bold, testable) or -1
+    (known, incremental, untestable or off the goal) on an OPEN thread you did not author, with
+    a one-sentence reason saying how it advances the goal or why not (required).
+    Voting again replaces your vote and its reason."""
+    return _call(forum.vote, thread_id=thread_id, value=value, reason=reason, **_identity())
+
+
+web.register(mcp)  # the read-only monitoring page, http://127.0.0.1:8000/
 
 
 if __name__ == "__main__":

@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS votes (
     thread_id INTEGER NOT NULL REFERENCES threads(id),
     agent_id  TEXT NOT NULL,
     value     INTEGER NOT NULL CHECK (value IN (1, -1)),
+    reason    TEXT NOT NULL DEFAULT '',
+    voted_at  TEXT NOT NULL DEFAULT '',
     model     TEXT NOT NULL DEFAULT '',
     effort    TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (thread_id, agent_id)
@@ -54,7 +56,7 @@ THREAD_COLUMNS = """
     COALESCE((SELECT display_name FROM agents a WHERE a.agent_id = t.author), t.author)
         AS author_name,
     t.status, t.created_at, t.updated_at,
-    (SELECT COALESCE(SUM(value), 0) FROM votes v WHERE v.thread_id = t.id) AS score,
+    (SELECT COALESCE(SUM(value), 0) FROM votes v WHERE v.thread_id = t.id AND v.reason != '') AS score,
     (SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id) AS posts
 """
 
@@ -90,6 +92,11 @@ def connect(write: bool = False):
 def init_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        # A database made before votes had a reason or a date: add the columns; old votes keep ''.
+        have = {r["name"] for r in conn.execute("PRAGMA table_info(votes)")}
+        for column in ("reason", "voted_at"):
+            if column not in have:
+                conn.execute(f"ALTER TABLE votes ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
 
 
 def _now() -> str:
@@ -177,9 +184,17 @@ def my_messages(agent_id: str) -> list[dict]:
         return [dict(r) for r in conn.execute(sql, (_agent(conn, agent_id),))]
 
 
-def read_thread(thread_id: int, with_models: bool = False) -> dict:
-    """with_models adds each post's model and effort (admin use; hidden from agents)."""
+def read_thread(thread_id: int, with_models: bool = False, with_votes: bool = False,
+                with_profiles: bool = False) -> dict:
+    """with_models adds each post's model and effort, with_votes adds who voted what and
+    why, most recent first, leaving out votes without a reason (both for the monitoring
+    page and admin; hidden from agents, so that a vote is never a reaction to the votes
+    already cast). with_profiles adds each author's archetype and social register (monitoring
+    page only, for the same reason)."""
     extra = ", p.model, p.effort" if with_models else ""
+    if with_profiles:
+        extra += (", a.seed_id AS author_seed, "
+                  "json_extract(a.modifiers, '$.social_register') AS author_register")
     with connect() as conn:
         thread = dict(_thread(conn, thread_id))
         rows = conn.execute(f"SELECT p.id AS post_id, p.author, COALESCE(a.display_name, p.author) "
@@ -187,7 +202,63 @@ def read_thread(thread_id: int, with_models: bool = False) -> dict:
                             "FROM posts p LEFT JOIN agents a ON a.agent_id = p.author "
                             "WHERE p.thread_id = ? ORDER BY p.id", (thread_id,))
         thread["posts"] = [{**dict(r), "citations": json.loads(r["citations"])} for r in rows]
+        if with_votes:
+            thread["votes"] = [dict(r) for r in conn.execute(
+                "SELECT v.agent_id, COALESCE(a.display_name, v.agent_id) AS agent_name, "
+                "v.value, v.reason, v.voted_at FROM votes v "
+                "LEFT JOIN agents a ON a.agent_id = v.agent_id "
+                "WHERE v.thread_id = ? AND v.reason != '' ORDER BY v.voted_at DESC, v.rowid DESC",
+                (thread_id,))]
         return thread
+
+
+# ------------------------------------------------------------------ monitoring (web page)
+
+def stats() -> dict:
+    """Totals for the monitoring page; `db` shows which file this server really serves."""
+    with connect() as conn:
+        def one(sql: str):
+            return conn.execute(sql).fetchone()[0]
+        return {
+            "db": os.path.basename(db_path()),
+            "agents": one("SELECT COUNT(*) FROM agents"),
+            "active_agents": one("SELECT COUNT(DISTINCT author) FROM posts "
+                                 f"WHERE author != '{SYSTEM_AUTHOR}'"),
+            "threads_open": one("SELECT COUNT(*) FROM threads WHERE status = 'OPEN'"),
+            "threads_closed": one("SELECT COUNT(*) FROM threads WHERE status = 'CLOSED'"),
+            "posts": one("SELECT COUNT(*) FROM posts"),
+            "votes": one("SELECT COUNT(*) FROM votes WHERE reason != ''"),
+            "last_post_at": one("SELECT MAX(created_at) FROM posts"),
+        }
+
+
+def recent_posts(limit: int = 50) -> list[dict]:
+    """The newest posts over all threads, newest first."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT p.id AS post_id, p.thread_id, t.title AS thread_title, p.author, "
+            "COALESCE(a.display_name, p.author) AS author_name, p.body, p.citations, "
+            "p.created_at FROM posts p JOIN threads t ON t.id = p.thread_id "
+            "LEFT JOIN agents a ON a.agent_id = p.author ORDER BY p.id DESC LIMIT ?",
+            (max(1, limit),))
+        return [{**dict(r), "citations": json.loads(r["citations"])} for r in rows]
+
+
+def agent_activity(all_agents: bool = False) -> list[dict]:
+    """Every agent that posted or voted (or, with all_agents, every registered one) with
+    its profile, most recently active first."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT a.agent_id, a.display_name, a.seed_id, a.modifiers, a.personality_prompt, "
+            "(SELECT COUNT(*) FROM threads t WHERE t.author = a.agent_id) AS threads, "
+            "(SELECT COUNT(*) FROM posts p WHERE p.author = a.agent_id) AS posts, "
+            "(SELECT COUNT(*) FROM votes v WHERE v.agent_id = a.agent_id AND v.reason != '') AS votes, "
+            "(SELECT MAX(created_at) FROM posts p WHERE p.author = a.agent_id) AS last_post_at "
+            "FROM agents a")
+        out = [{**dict(r), "modifiers": json.loads(r["modifiers"] or "{}"),
+                "replies": r["posts"] - r["threads"]} for r in rows
+               if all_agents or r["posts"] or r["votes"]]
+    return sorted(out, key=lambda a: (a["last_post_at"] or "", a["display_name"]), reverse=True)
 
 
 # ------------------------------------------------------------------ writes
@@ -217,18 +288,21 @@ def reply(agent_id: str, thread_id: int, body: str, citations: list[str],
     return {"thread_id": thread_id, "post_id": post_id}
 
 
-def vote(agent_id: str, thread_id: int, value: int,
+def vote(agent_id: str, thread_id: int, value: int, reason: str,
          model: str = "", effort: str = "") -> dict:
     if value not in (1, -1):
         raise ForumError("value must be 1 or -1.")
+    reason = _text(reason, "reason")  # a vote without a reason is rejected
     with connect(write=True) as conn:
         agent_id = _agent(conn, agent_id)
         if _open_thread(conn, thread_id)["author"] == agent_id:
             raise ForumError("You cannot vote on a thread you authored.")
-        conn.execute("INSERT INTO votes (thread_id, agent_id, value, model, effort) VALUES (?,?,?,?,?) "
+        conn.execute("INSERT INTO votes (thread_id, agent_id, value, reason, voted_at, model, effort) "
+                     "VALUES (?,?,?,?,?,?,?) "
                      "ON CONFLICT (thread_id, agent_id) DO UPDATE SET value = excluded.value, "
+                     "reason = excluded.reason, voted_at = excluded.voted_at, "
                      "model = excluded.model, effort = excluded.effort",
-                     (thread_id, agent_id, value, model, effort))
+                     (thread_id, agent_id, value, reason, _now(), model, effort))
         score = _thread(conn, thread_id)["score"]
     return {"thread_id": thread_id, "your_vote": value, "score": score}
 
