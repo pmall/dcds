@@ -1,4 +1,4 @@
-# A campaign. Copy this folder and edit it; add seeds.tsv beside it if you have one.
+# A campaign. Copy this folder and edit it.
 # Only `question` is required; every other key shows its default.
 
 question = """
@@ -18,9 +18,6 @@ picker = "weighted"            # how each session chooses its agent: see swarm/p
 harness = "claude"             # claude, or opencode (then model is provider/model)
 model = "claude-sonnet-5-5"
 effort = "medium"              # claude: low, medium, high, xhigh, max; opencode: a model variant
-
-seeds = "seeds.tsv"            # tab-separated: pmid, title, abstract, proteins
-library = ""                   # folder of publication files, read-only; "" for none
 
 # Paths are relative to this folder. Uncomment to override.
 # vault_description = "../../vaults/bpgraph.md"

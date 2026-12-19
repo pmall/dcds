@@ -175,7 +175,7 @@ def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     store.reply("bob", t, "a challenge", ["PMID:2"])
     cfg = {"picker": "weighted", "harness": "fake", "model": "m", "effort": "", "slogan": "",
            "question": "Find something new.", "template": template, "vault_description": template,
-           "seeds": tmp_path / "none.tsv", "library": "", "forum_url": "http://x/mcp",
+           "forum_url": "http://x/mcp",
            "mcp_servers": {"pubmed": "http://p/mcp"}}
     summary = job.run_job(cfg, tmp_path, 1, "ann")
     assert summary["ok"] and summary["agent_id"] == "ann" and summary["pick"]["picker"] == "asked for"

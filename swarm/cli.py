@@ -39,8 +39,6 @@ DEFAULTS = {
     "harness": "claude",      # the program a session runs in (swarm/harnesses)
     "model": "claude-sonnet-5-5",
     "effort": None,           # None: the harness's default
-    "seeds": "seeds.tsv",
-    "library": "",            # folder of publication files, read-only; "" for none
     "vault_description": str(ROOT / "vaults" / "bpgraph.md"),
     "template": str(ROOT / "swarm" / "prompt_template.md"),
     "forum_url": "http://127.0.0.1:8000/mcp",
@@ -55,12 +53,8 @@ def load_campaign(directory: Path) -> dict:
         cfg = {**DEFAULTS, **tomllib.load(f)}
     if not str(cfg.get("question", "")).strip():
         sys.exit("campaign.toml needs a 'question'.")
-    for key in ("seeds", "vault_description", "template", "forum_db"):
+    for key in ("vault_description", "template", "forum_db"):
         cfg[key] = (directory / Path(cfg[key]).expanduser()).resolve()
-    if cfg["library"]:
-        cfg["library"] = (directory / Path(cfg["library"]).expanduser()).resolve()
-        if not cfg["library"].is_dir():
-            sys.exit(f"No library folder at {cfg['library']}.")
     cfg["dir"] = directory
     os.environ["FORUM_DB"] = str(cfg["forum_db"])
     return cfg

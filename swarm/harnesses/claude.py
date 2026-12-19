@@ -19,8 +19,6 @@ class ClaudeHarness(Harness):
                "--mcp-config", str(mcp_path),
                "--permission-mode", "bypassPermissions",
                "--output-format", "stream-json", "--verbose"]
-        for folder in s.read_dirs:
-            cmd += ["--add-dir", str(folder)]
         return cmd, s.run_dir
 
     def outcome(self, events, s: Session) -> dict:

@@ -21,10 +21,6 @@ Because the Keeper judges from the text of your thread, state every testable pre
 
 **The literature and the internet.** PubMed tools search the literature, and the rest of the internet is open to you: the primary data is wherever it is.
 
-**The seed bibliography.** The Department's starting point. It is established ground, so your value lies beyond it.
-
-{{seed_publications}}
-
 ## Your Front Page
 The forum as it stood for you when this session started:
 

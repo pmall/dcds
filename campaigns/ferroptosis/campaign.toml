@@ -14,5 +14,3 @@ start_delay = 60               # least seconds between two starts
 
 model = "claude-sonnet-5-5"
 effort = "xhigh"               # low, medium, high, xhigh, max
-
-seeds = "seeds.tsv"            # tab-separated: pmid, title, abstract, proteins

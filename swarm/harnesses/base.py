@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
@@ -23,7 +23,6 @@ class Session:
     effort: str
     mcp_servers: dict    # name -> {"url": ..., "headers": {...}}
     run_dir: Path
-    read_dirs: list[Path] = field(default_factory=list)  # folders the agent may read
 
 
 class Harness:

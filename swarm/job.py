@@ -42,8 +42,7 @@ def run_job(cfg: dict, run_dir: Path, number: int, agent_id: str | None = None) 
                    **{name: {"url": url} for name, url in cfg["mcp_servers"].items()}}
         result = HARNESSES[cfg["harness"]].run(Session(
             stem=stem, prompt=prompt, model=cfg["model"], effort=cfg["effort"],
-            mcp_servers=servers, run_dir=run_dir,
-            read_dirs=[cfg["library"]] if cfg["library"] else []))
+            mcp_servers=servers, run_dir=run_dir))
     finally:
         store.end_session(session["session_id"])
 
