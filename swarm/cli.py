@@ -44,7 +44,7 @@ DEFAULTS = {
     "vault_description": str(ROOT / "vaults" / "bpgraph.md"),
     "template": str(ROOT / "swarm" / "prompt_template.md"),
     "forum_url": "http://127.0.0.1:8000/mcp",
-    "mcp_servers": {"pubmed": "https://pubmed.mcp.claude.com/mcp"},  # besides the forum
+    "mcp_servers": {},        # name -> url, what agents get besides the forum: none by default
 }
 
 
