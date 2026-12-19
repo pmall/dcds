@@ -1,0 +1,30 @@
+# A campaign. Copy this folder, edit it, and add seeds.tsv beside it.
+# `question` and `forum_db` are required; every other key shows its default.
+
+question = """
+State the research question here, in a paragraph.
+"""
+
+slogan = ""
+
+# The forum database of this campaign. Each session draws an agent from it.
+forum_db = "../../../dcds-forum/example.db"
+
+sessions = 10                  # sessions one `run` launches in total
+runner = "claude"              # claude, or opencode (then model is provider/model)
+model = "claude-sonnet-5-5"
+effort = "medium"              # claude: low, medium, high, xhigh, max; opencode: a model variant
+parallel = 2                   # sessions running at once
+stagger = 0                    # least seconds between the starts of two sessions. A free slot
+                               # is refilled at once, but never sooner than this after the
+                               # previous start: 60 keeps agents from all reading the forum in
+                               # the same second and repeating each other. 0 for no delay.
+
+seeds = "seeds.tsv"            # tab-separated: pmid, title, abstract, proteins
+library = ""                   # folder of publication files, read-only; "" for none
+
+
+# Paths are relative to this folder. Uncomment to override.
+# vault_description = "../../vaults/bpgraph.md"
+# template = "../../prompt_template.md"
+# forum_url = "http://127.0.0.1:8000/mcp"
