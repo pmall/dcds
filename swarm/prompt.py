@@ -1,11 +1,12 @@
 """The prompt an agent is started with: the campaign's template (`{{placeholders}}`) filled
-with who the agent is, the campaign's goal, and its front page."""
+with who the agent is and the campaign's goal. Nothing of the forum's state is in it: the
+agent has the forum's tools, `front_page` among them, and looks for itself."""
 from __future__ import annotations
 
 import re
 
 
-def render(cfg: dict, agent: dict, front_page: str) -> str:
+def render(cfg: dict, agent: dict) -> str:
     values = {
         "agent_name": agent["display_name"],
         "agent_id": agent["agent_id"],
@@ -13,7 +14,6 @@ def render(cfg: dict, agent: dict, front_page: str) -> str:
         "campaign_question": cfg["question"].strip(),
         "vault_description": cfg["vault_description"].read_text(encoding="utf-8").strip(),
         "slogan": cfg["slogan"].strip(),
-        "front_page": front_page,
     }
     template = cfg["template"].read_text(encoding="utf-8")
     unknown = set(re.findall(r"\{\{(\w+)\}\}", template)) - set(values)

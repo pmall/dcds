@@ -1,8 +1,8 @@
 """An agent's personal front page: what is worth its attention on the forum right now.
 
 `front_page(agent_id)` returns the sections below as lists of threads, each with a `why`.
-A thread is listed once, in the first section it fits. `render(page)` writes the same page
-as Markdown, for the prompt an agent is started with.
+A thread is listed once, in the first section it fits. Agents get it with the `front_page`
+tool; it is not put in their prompt.
 
 Votes stay hidden from agents: a controversial thread is named, its split is not shown.
 """
@@ -28,10 +28,6 @@ TERMS = 12       # words of the agent's own posts used to find threads close to 
 
 def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
-
-
-def _clip(title: str, limit: int = 140) -> str:
-    return title if len(title) <= limit else title[:limit].rsplit(" ", 1)[0] + "…"
 
 
 def _close_to(conn, agent_id: str) -> list[int]:
@@ -119,21 +115,3 @@ def front_page(agent_id: str) -> dict:
                          for t, why in rows]
     return {"agent_id": agent_id, "threads": len(threads), "posts": len(posts), **sections}
 
-
-def render(page: dict) -> str:
-    """The front page as Markdown."""
-    if not page["threads"]:
-        return "The forum is empty: nobody has posted yet."
-    lines = []
-    for key, title in SECTIONS.items():
-        if page[key]:
-            lines += [f"**{title}**", ""]
-            lines += [f"- #{t['thread_id']} \"{_clip(t['title'])}\" by {t['author_name']}"
-                      + (" (CLOSED)" if t["status"] == "CLOSED" else "")
-                      + f" · {_plural(t['posts'], 'post')} · score {t['score']} · {t['why']}"
-                      for t in page[key]]
-            lines.append("")
-    if not lines:
-        return (f"The forum holds {_plural(page['threads'], 'thread')} and "
-                f"{_plural(page['posts'], 'post')}; nothing stands out for you right now.")
-    return "\n".join(lines).strip()

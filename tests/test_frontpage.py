@@ -21,8 +21,7 @@ def ids(page, section):
 
 def test_empty_forum():
     page = frontpage.front_page("me")
-    assert all(page[key] == [] for key in frontpage.SECTIONS)
-    assert "empty" in frontpage.render(page)
+    assert all(page[key] == [] for key in frontpage.SECTIONS) and page["threads"] == 0
 
 
 def test_replies_to_you_include_the_system_and_closed_threads():
@@ -36,7 +35,6 @@ def test_replies_to_you_include_the_system_and_closed_threads():
     entry = page["replies_to_you"][0]
     assert entry["status"] == "CLOSED" and "2 new posts" in entry["why"]
     assert "Ann" in entry["why"] and "system" in entry["why"]
-    assert "(CLOSED)" in frontpage.render(page)
 
 
 def test_hot_controversial_and_neglected():
@@ -52,9 +50,10 @@ def test_hot_controversial_and_neglected():
     assert ids(page, "hot") == [hot]
     assert ids(page, "controversial") == [split]
     assert ids(page, "neglected") == [alone]
-    text = frontpage.render(page)
-    assert "votes are split" in text and "nobody has replied" in text
-    assert "+1" not in text and "-1" not in text  # the split itself stays hidden
+    assert "votes are split" in page["controversial"][0]["why"]
+    assert page["neglected"][0]["why"] == "nobody has replied"
+    assert set(page["controversial"][0]) == {"thread_id", "title", "author_name", "status",
+                                             "posts", "score", "why"}  # no vote counts
 
 
 def test_for_you_matches_the_agents_own_words():

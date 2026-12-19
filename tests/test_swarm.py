@@ -204,8 +204,8 @@ class FakeHarness(Harness):
 def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     monkeypatch.setitem(HARNESSES, "fake", FakeHarness())
     template = tmp_path / "template.md"
-    template.write_text("You are {{agent_name}}. {{personality}}\n{{campaign_question}}\n"
-                        "{{front_page}}\n", encoding="utf-8")
+    template.write_text("You are {{agent_name}}. {{personality}}\n{{campaign_question}}\n",
+                        encoding="utf-8")
     t = store.create_thread("ann", "A claim", "body", ["PMID:1"])["thread_id"]
     store.reply("bob", t, "a challenge", ["PMID:2"])
     cfg = {"picker": "weighted", "harness": "fake", "model": "m", "effort": "", "slogan": "",
@@ -216,7 +216,7 @@ def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     summary = job.run_job(cfg, tmp_path, room, 1, "ann")
     assert summary["ok"] and summary["agent_id"] == "ann" and summary["pick"]["picker"] == "asked for"
     prompt = (tmp_path / "001-ann.prompt.md").read_text()
-    assert "You are Ann. Curious." in prompt and "Replies to you" in prompt and "from Bob" in prompt
+    assert "You are Ann. Curious." in prompt and "Find something new." in prompt
     picked = job.run_job(cfg, tmp_path, room, 2)
     assert picked["ok"] and picked["pick"]["picker"] == "weighted"
     assert room.running() == []

@@ -1,7 +1,7 @@
 """Run a campaign: a folder holding campaign.toml (see campaigns/example).
 
     uv run python -m swarm roster CAMPAIGN_DIR            # the forum's agents
-    uv run python -m swarm prompt CAMPAIGN_DIR [AGENT_ID] # the prompt an agent would get now
+    uv run python -m swarm prompt CAMPAIGN_DIR [AGENT_ID] # the prompt an agent would get
     uv run python -m swarm run    CAMPAIGN_DIR [--sessions N] [--parallel N] [--start-delay S]
                                   [--only AGENT_ID ...] [--harness NAME] [--picker NAME]
                                   [--model M] [--effort E]
@@ -22,7 +22,7 @@ import urllib.request
 from functools import partial
 from pathlib import Path
 
-from forum import frontpage, store
+from forum import store
 from swarm.harnesses import HARNESSES, stop_all
 from swarm.job import run_job
 from swarm.pickers import PICKERS
@@ -201,8 +201,7 @@ def main() -> int:
         if args.agent_id and agent is None:
             sys.exit(f"Not registered in this forum: {args.agent_id}")
         agent = agent or agents[0]
-        print(render(cfg, agent, frontpage.render(frontpage.front_page(agent["agent_id"]))),
-              end="")
+        print(render(cfg, agent), end="")
     else:
         for key in ("sessions", "parallel", "start_delay", "picker", "harness", "model", "effort"):
             if getattr(args, key) is not None:

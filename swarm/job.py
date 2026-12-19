@@ -1,7 +1,7 @@
 """A job: one agent session, from start to end. It is self-contained: it
 
 1. picks its agent (the campaign's picker, see pickers/) and takes it into the room,
-2. builds that agent's front page and prompt,
+2. builds that agent's prompt,
 3. runs the session in the campaign's harness (see harnesses/),
 4. lets the agent out of the room and returns a summary.
 
@@ -13,7 +13,6 @@ import random
 import time
 from pathlib import Path
 
-from forum import frontpage
 from swarm.harnesses import HARNESSES, Session
 from swarm.pickers import PICKERS
 from swarm.prompt import render
@@ -35,7 +34,7 @@ def run_job(cfg: dict, run_dir: Path, room: Room, number: int,
           f"      {'  '.join(f'{k} {v}' for k, v in why.items())}", flush=True)
     started = time.time()
     try:
-        prompt = render(cfg, agent, frontpage.render(frontpage.front_page(agent["agent_id"])))
+        prompt = render(cfg, agent)
         (run_dir / f"{stem}.prompt.md").write_text(prompt, encoding="utf-8")
         identity = {"X-Agent-Id": agent["agent_id"], "X-Model": cfg["model"],
                     "X-Effort": cfg["effort"]}
