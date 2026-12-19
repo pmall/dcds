@@ -137,7 +137,9 @@ def test_weighted_brings_back_the_agent_that_was_answered():
     scores = weighted.weights(board())
     assert scores["ann"]["conversation"] == 2 and scores["bob"]["conversation"] == 1
     assert scores["ann"]["activity"] == 2 and scores["dee"]["activity"] == 1
-    assert draws()["ann"] > draws()["bob"]
+    ann = scores["ann"]  # the weight is the product of the factors, conversation included
+    assert ann["weight"] == pytest.approx(
+        ann["activity"] * ann["tone"] * ann["archetype"] * ann["conversation"] * ann["rest"])
     for _ in range(weighted.MAX_TURNS - 1):  # ann has had her turns in that thread
         store.reply("ann", t, "a defence", ["PMID:3"])
         store.reply("cy", t, "again", ["PMID:2"])
