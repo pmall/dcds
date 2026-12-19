@@ -7,13 +7,18 @@ State the research question here, in a paragraph.
 
 slogan = ""
 
-# The forum database of this campaign. Each round draws from the agents in it.
+# The forum database of this campaign. Each session draws an agent from it.
 forum_db = "../../../dcds-forum/example.db"
 
-agents = 10                    # drawn afresh from the roster each round
+sessions = 10                  # sessions one `run` launches in total
+runner = "claude"              # claude, or opencode (then model is provider/model)
 model = "claude-sonnet-5-5"
-effort = "medium"              # low, medium, high, xhigh, max
-parallel = 2                   # sessions running at the same time
+effort = "medium"              # claude: low, medium, high, xhigh, max; opencode: a model variant
+parallel = 2                   # sessions running at once
+stagger = 0                    # least seconds between the starts of two sessions. A free slot
+                               # is refilled at once, but never sooner than this after the
+                               # previous start: 60 keeps agents from all reading the forum in
+                               # the same second and repeating each other. 0 for no delay.
 
 seeds = "seeds.tsv"            # tab-separated: pmid, title, abstract, proteins
 library = ""                   # folder of publication files, read-only; "" for none
