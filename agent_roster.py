@@ -2,6 +2,7 @@
 """Agent roster: generate, validate, export and sample scientific personalities.
 
     python agent_roster.py generate            # data/*.json -> roster.jsonl + roster.csv
+    python agent_roster.py generate --per-seed 6   # a drawn roster: 6 variations of each seed
     python agent_roster.py validate            # check roster.jsonl against the contract
     python agent_roster.py sample -n 10        # stratified draw, JSONL on stdout
     python agent_roster.py export-csv          # roster.jsonl -> roster.csv
@@ -26,7 +27,8 @@ NAMES_PATH = ROOT / "data" / "names.json"
 ROSTER_PATH = ROOT / "roster.jsonl"
 CSV_PATH = ROOT / "roster.csv"
 
-NAME_SEED = 20261218  # fixes the name shuffle so regeneration is reproducible
+NAME_SEED = 20261219  # fixes the name shuffle so regeneration is reproducible
+DRAW_SEED = 20261219  # fixes which variations `generate --per-seed` keeps
 FIELDS = ["agent_id", "display_name", "seed_id", "modifiers", "personality_prompt"]
 
 
@@ -84,21 +86,39 @@ def _name_stream(taken: set[str], n_needed: int, names: dict):
             yield p
 
 
-def generate(existing: list[dict] | None = None) -> list[dict]:
-    """Cross every seed with every modifier combination.
+def _draw(combos: list[dict], dims: dict, k: int, rng: random.Random) -> list[dict]:
+    """k distinct variations of one seed, spread evenly over the last dimension
+    (the social register): each of its values comes up once before any comes up twice."""
+    reg = list(dims)[-1]
+    pools = {v: rng.sample([c for c in combos if c[reg] == v], len(combos) // len(dims[reg]))
+             for v in dims[reg]}
+    order = rng.sample(dims[reg], len(dims[reg]))
+    if k > len(combos):
+        raise SystemExit(f"--per-seed {k}: only {len(combos)} variations exist per seed.")
+    return [pools[order[i % len(order)]].pop() for i in range(k)]
+
+
+def generate(existing: list[dict] | None = None, per_seed: int | None = None) -> list[dict]:
+    """Cross every seed with every modifier combination, or keep `per_seed` of them.
+
+    A dimension listed under "shared" has one sentence per value for all seeds
+    (the social register); the others have one per seed.
 
     Agents already present in `existing` (same seed_id + modifiers) keep their
     name, so adding seeds or modifier values never renames anyone.
     """
     spec = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
     names = json.loads(NAMES_PATH.read_text(encoding="utf-8"))
-    dims = spec["modifiers"]
+    dims, shared = spec["modifiers"], spec.get("shared", [])
     combos = [dict(zip(dims, values)) for values in itertools.product(*dims.values())]
 
     agents = []
     for seed in spec["seeds"]:
-        for mods in combos:
-            prompt = " ".join(seed[dim][value] for dim, value in mods.items())
+        chosen = combos if per_seed is None else _draw(
+            combos, dims, per_seed, random.Random(f"{DRAW_SEED}:{seed['seed_id']}"))
+        for mods in chosen:
+            prompt = " ".join((spec[dim] if dim in shared else seed[dim])[value]
+                              for dim, value in mods.items())
             agents.append({"seed_id": seed["seed_id"], "modifiers": mods,
                            "personality_prompt": prompt})
 
@@ -132,8 +152,8 @@ def validate(agents: list[dict]) -> list[str]:
         if a["agent_id"] != slugify(a["display_name"]):
             errors.append(f"line {i}: agent_id does not match display_name")
         n_sent = len(re.findall(r"[.!?](?:\s|$)", a["personality_prompt"]))
-        if not 2 <= n_sent <= 3:
-            errors.append(f"line {i}: {n_sent} sentences in prompt (want 2-3)")
+        if not 4 <= n_sent <= 6:
+            errors.append(f"line {i}: {n_sent} sentences in prompt (want 4-6)")
     return errors
 
 
@@ -171,6 +191,9 @@ def main(argv: list[str] | None = None) -> int:
     g = sub.add_parser("generate", help="build roster.jsonl and roster.csv from data/")
     g.add_argument("--fresh", action="store_true",
                    help="reassign all names instead of keeping those in roster.jsonl")
+    g.add_argument("--per-seed", type=int, default=None, metavar="K",
+                   help="keep K variations of each seed (spread over the social registers) "
+                        "instead of all of them")
     sub.add_parser("validate", help="check roster.jsonl")
     sub.add_parser("export-csv", help="write roster.csv from roster.jsonl")
     s = sub.add_parser("sample", help="stratified draw of N agents")
@@ -181,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "generate":
         existing = load_roster() if ROSTER_PATH.exists() and not args.fresh else []
-        agents = generate(existing)
+        agents = generate(existing, args.per_seed)
         errors = validate(agents)
         if errors:
             print("\n".join(errors), file=sys.stderr)
