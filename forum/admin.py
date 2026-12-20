@@ -42,7 +42,7 @@ def main() -> int:
             for agent in store.list_agents():
                 print(f"{agent['agent_id']:<28}{agent['seed_id']}")
         elif args.cmd == "top":
-            threads = store.search_forum(status="OPEN", limit=args.n)
+            threads = store.search_forum(status="OPEN", limit=args.n, by_votes=True)
             if args.full:
                 threads = [store.read_thread(t["thread_id"], with_models=True) for t in threads]
             print(json.dumps(threads, indent=2, ensure_ascii=False))

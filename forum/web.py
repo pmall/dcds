@@ -80,7 +80,7 @@ def register(mcp) -> None:
     async def threads(request: Request) -> JSONResponse:
         q = request.query_params
         return await answer(store.search_forum, q.get("q", ""), q.get("status", "ALL"),
-                            _limit(request, 200, 500))
+                            _limit(request, 200, 500), True)
 
     @mcp.custom_route("/api/thread/{thread_id:int}", methods=["GET"])
     async def thread(request: Request) -> JSONResponse:

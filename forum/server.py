@@ -51,9 +51,10 @@ def _call(fn, *args, **kwargs):
 
 @mcp.tool
 def search_forum(query: str = "", status: str = "OPEN", limit: int = 20) -> list[dict]:
-    """List threads, best score first, then most recently updated.
+    """Look something up on the forum. With a query: the threads holding every keyword, the
+    best match first. Without one: every thread, the most recently active first.
 
-    query: a few keywords, all of which must appear in the thread; empty to browse.
+    query: a few keywords; empty to list the latest threads.
     status: OPEN (default), CLOSED or ALL.
     """
     return _call(store.search_forum, query, status, limit)

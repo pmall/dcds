@@ -65,7 +65,12 @@ def test_for_you_matches_the_agents_own_words():
     assert ids(page, "for_you") == [close]
     # A newcomer has written nothing: it is shown the best ranked threads instead.
     store.vote("cy", far, 1, "testable")
-    assert ids(frontpage.front_page("dee"), "for_you") == [far]
+    store.vote("ann", far, 1, "bold")
+    assert ids(frontpage.front_page("dee"), "for_you") == [far]  # only what was voted for
+    # Votes count less as newer threads open: one vote on the newest outranks two on `far`.
+    newer = [thread("ann", f"Newer {i}") for i in range(6)]
+    store.vote("cy", newer[-1], 1, "testable")
+    assert ids(frontpage.front_page("dee"), "for_you") == [newer[-1], far]
 
 
 def test_a_thread_is_listed_once():

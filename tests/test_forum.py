@@ -130,7 +130,24 @@ def test_search_and_ordering():
     forum.reply("b", b, "What about off-target effects?", ["PMID:3"])
     assert [t["thread_id"] for t in forum.search_forum()] == [b, a]  # recency
     forum.vote("z", a, 1, "because")
-    assert [t["thread_id"] for t in forum.search_forum()] == [a, b]  # score first
+    assert [t["thread_id"] for t in forum.search_forum()] == [b, a]  # votes do not order it
+    assert [t["thread_id"] for t in forum.search_forum(by_votes=True)] == [a, b]  # the Vault's
+
+
+def test_search_puts_the_best_match_first_whatever_the_votes():
+    liked = new_thread(title="Iron storage")
+    forum.reply("b", liked, "A long aside that mentions ferritin once among many other words "
+                            "about transport, membranes, kinases and screens.", ["PMID:3"])
+    forum.vote("z", liked, 1, "because")
+    exact = new_thread(title="Ferritin")
+    assert [t["thread_id"] for t in forum.search_forum("ferritin")] == [exact, liked]
+    assert [t["thread_id"] for t in forum.search_forum("ferritin", status="CLOSED")] == []
+
+
+def test_search_words():
+    a = new_thread(title="Mitochondrial fission")
+    b = new_thread(title="Golgi trafficking")
+    forum.reply("b", b, "What about off-target effects?", ["PMID:3"])
     assert [t["thread_id"] for t in forum.search_forum("golgi")] == [b]
     assert [t["thread_id"] for t in forum.search_forum("off-target")] == [b]  # reply text
     assert forum.search_forum('"weird (syntax* AND') == []

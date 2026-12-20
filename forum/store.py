@@ -63,6 +63,16 @@ THREAD_COLUMNS = """
     (SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id) AS posts
 """
 
+# Where a newcomer is sent is not decided by the votes alone, or the first threads get read,
+# get the votes and stay first. A thread's rank is its votes divided by its age, and its age
+# is the number of threads opened after it: a thread loses ground only when a newer one
+# exists to show instead. NEWER keeps one early vote from weighing too much. The Vault still
+# takes the threads with the most votes (`score`).
+NEWER = 5
+RANK = f"""(
+    (SELECT COALESCE(SUM(value), 0) FROM votes v WHERE v.thread_id = t.id AND v.reason != '') + 1.0
+) / ((SELECT MAX(id) FROM threads) - t.id + {NEWER})"""
+
 
 class ForumError(ValueError):
     """A request the forum rejects; the message is meant for the calling agent."""
@@ -156,24 +166,30 @@ def _add_post(conn, thread_id, author, body, citations, search_text,
 
 # ------------------------------------------------------------------ reads
 
-def search_forum(query: str = "", status: str = "OPEN", limit: int = 20) -> list[dict]:
+def search_forum(query: str = "", status: str = "OPEN", limit: int = 20,
+                 by_votes: bool = False) -> list[dict]:
+    """Threads holding every word of the query, the best match first; without a query, the
+    most recently active first. Neutral on purpose: an agent that looks something up must
+    find what matches its words, not what others liked. by_votes puts the most voted first
+    instead: for the Vault and the monitoring page, never for agents."""
     status = (status or "OPEN").upper()
     if status not in ("OPEN", "CLOSED", "ALL"):
         raise ForumError("status must be OPEN, CLOSED or ALL.")
-    where, params = [], []
-    if status != "ALL":
-        where.append("t.status = ?")
-        params.append(status)
     words = re.findall(r"\w+", query or "")
-    if words:
-        where.append("t.id IN (SELECT thread_id FROM search WHERE search MATCH ?)")
-        params.append(" ".join(f'"{w}"' for w in words))
-    sql = f"SELECT {THREAD_COLUMNS} FROM threads t"
-    if where:
-        sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY score DESC, t.updated_at DESC, t.id DESC LIMIT ?"
     with connect() as conn:
-        return [dict(r) for r in conn.execute(sql, (*params, max(1, limit)))]
+        rows = [dict(r) for r in conn.execute(
+            f"SELECT {THREAD_COLUMNS} FROM threads t ORDER BY t.updated_at DESC, t.id DESC")]
+        if words:  # a thread matches through any of its posts: keep its best one
+            found = conn.execute("SELECT thread_id FROM search WHERE search MATCH ? ORDER BY rank",
+                                 (" ".join(f'"{w}"' for w in words),))
+            match = {t: i for i, t in reversed(list(enumerate(r["thread_id"] for r in found)))}
+            rows = sorted((r for r in rows if r["thread_id"] in match),
+                          key=lambda r: match[r["thread_id"]])
+    if status != "ALL":
+        rows = [r for r in rows if r["status"] == status]
+    if by_votes:
+        rows.sort(key=lambda r: r["score"], reverse=True)  # stable: ties keep their order
+    return rows[:max(1, limit)]
 
 
 def read_thread(thread_id: int, with_models: bool = False, with_votes: bool = False,

@@ -47,7 +47,7 @@ def front_page(agent_id: str) -> dict:
     with store.connect() as conn:
         agent_id = store.check_agent(conn, agent_id)
         threads = {r["thread_id"]: dict(r) for r in conn.execute(
-            f"SELECT {store.THREAD_COLUMNS} FROM threads t")}
+            f"SELECT {store.THREAD_COLUMNS}, {store.RANK} AS rank FROM threads t")}
         posts = [dict(r) for r in conn.execute(
             "SELECT id, thread_id, author FROM posts ORDER BY id")]
         votes = conn.execute("SELECT thread_id, value FROM votes WHERE reason != ''").fetchall()
@@ -89,9 +89,10 @@ def front_page(agent_id: str) -> dict:
     if close:
         found["for_you"] = [(t, "close to what you have written") for t in close
                             if is_open(t) and t not in mine]
-    else:  # nothing written yet: the best ranked threads are the place to start
+    else:  # nothing written yet: start from what colleagues voted for, the votes counting
+        # less as newer threads open (store.RANK), so the first threads do not stay first
         best = sorted((t for t in threads if is_open(t) and threads[t]["score"] > 0),
-                      key=lambda t: threads[t]["score"], reverse=True)
+                      key=lambda t: threads[t]["rank"], reverse=True)
         found["for_you"] = [(t, "among the best ranked") for t in best]
 
     quiet = []
