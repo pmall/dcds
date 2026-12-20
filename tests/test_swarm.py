@@ -1,3 +1,4 @@
+import json
 import os
 import random
 import signal
@@ -285,3 +286,63 @@ def test_a_second_interrupt_stops_the_running_sessions(tmp_path):
     results = Scheduler(work, jobs=5, parallel=2, start_delay=0, on_abort=stop_all).run()
     assert time.monotonic() - began < 10
     assert len(results) == 2 and all("interrupted" in r["error"] for r in results)
+
+
+# ------------------------------------------------------------------ harnesses
+
+SERVERS = {"forum": {"url": "http://127.0.0.1:8000/mcp", "headers": {"X-Agent-Id": "ann"}},
+           "pubmed": {"url": "https://example.org/mcp"}}
+
+
+def session(tmp_path, effort=""):
+    return Session(stem="001-ann", prompt="Go.", model="m", effort=effort,
+                   mcp_servers=SERVERS, run_dir=tmp_path)
+
+
+def test_antigravity_gives_the_session_its_servers_and_counts_its_calls(tmp_path):
+    harness, s = HARNESSES["antigravity"], session(tmp_path, effort="high")
+    cmd, work = harness.command(s)
+    config = json.loads((work / ".agents" / "mcp_config.json").read_text())
+    assert config["mcpServers"]["forum"] == {"serverUrl": SERVERS["forum"]["url"],
+                                             "headers": {"X-Agent-Id": "ann"}}
+    assert cmd[-2:] == ["--effort", "high"]
+
+    def step(kind, state="DONE", **more):
+        return {"event": "step_update", "step_update": {"state": state, "step_type": kind, **more}}
+    mcp = {"tool_name": "call_mcp_tool",
+           "tool_info": {"parameters": {"ServerName": "forum", "ToolName": "reply"}}}
+    events = [step("agent_response"), step("tool", state="ACTIVE", **mcp), step("tool", **mcp),
+              step("tool", tool_name="run_command"), step("agent_response"),
+              {"event": "result", "result": {"status": "SUCCESS"}}]
+    assert harness.outcome(iter(events), s) == {
+        "ok": True, "turns": 2, "cost_usd": None, "error": None,
+        "tool_calls": {"forum__reply": 1, "run_command": 1}}
+    failed = harness.outcome(iter([{"event": "result",
+                                    "result": {"status": "ERROR", "error": "no such model"}}]), s)
+    assert (failed["ok"], failed["error"]) == (False, "no such model")
+
+
+def test_vibe_gives_the_session_its_servers_and_reads_its_export(tmp_path):
+    import tomllib
+    harness, s = HARNESSES["vibe"], session(tmp_path)
+    cmd, work = harness.command(s)
+    forum, pubmed = tomllib.loads((work / ".vibe" / "config.toml").read_text())["mcp_servers"]
+    assert (forum["name"], forum["url"]) == ("forum", SERVERS["forum"]["url"])
+    assert forum["auth"] == {"type": "static", "headers": {"X-Agent-Id": "ann"}}
+    assert pubmed["auth"]["headers"] == {} and "--thinking" not in cmd
+
+    def effect(ident, tool):
+        return {"type": "effect", "id": ident, "detail": {"toolName": tool}}
+    events = [effect("a", "mcp_forum.reply"), effect("a", "mcp_forum.reply"),
+              effect("b", "file_system.bash"), {"type": "message"}]
+    assert harness.outcome(iter(events), s)["ok"] is False  # no export: it did not end well
+    export = work / "export"
+    export.mkdir()
+    (export / "export.json").write_text(json.dumps(
+        {"outcome": "finished", "steps": 4, "cost_usd": 0.02, "error": None}))
+    assert harness.outcome(iter(events), s) == {
+        "ok": True, "turns": 4, "cost_usd": 0.02, "error": None,
+        "tool_calls": {"forum__reply": 1, "file_system.bash": 1}}
+    (export / "export.json").write_text(json.dumps(
+        {"outcome": "usage_error", "error": {"message": "Unknown model: m"}}))
+    assert harness.outcome(iter([]), s)["error"] == "Unknown model: m"

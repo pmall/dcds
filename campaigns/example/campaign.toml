@@ -16,9 +16,11 @@ start_delay = 60               # least seconds between two starts, so the run ra
 session_timeout = 180          # minutes after which a session still running is stopped
 
 picker = "weighted"            # how each session chooses its agent: see swarm/pickers
-harness = "claude"             # claude, or opencode (then model is provider/model)
-model = "claude-sonnet-5-5"
-effort = "medium"              # claude: low, medium, high, xhigh, max; opencode: a model variant
+harness = "claude"             # claude, opencode, antigravity or vibe
+model = "claude-sonnet-5-5"    # opencode: provider/model; antigravity: an id from
+                               # `agy models`; vibe: a model alias of its configuration
+effort = "medium"              # claude: low, medium, high, xhigh, max; opencode: a model
+                               # variant; antigravity and vibe: "" for the model's own
 
 # Paths are relative to this folder. Uncomment to override.
 # vault_description = "../../vaults/bpgraph.md"
