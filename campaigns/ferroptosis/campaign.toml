@@ -1,12 +1,11 @@
 question = """
 Make breakthroughs in the mechanisms of ferroptosis, the kind that could be exploited to cure \
-cancer. Viruses have already screened the human proteome for us and the Vault holds the \
-result: use it to see what nobody has seen.
+cancer.
 """
 
 slogan = "May the bad hypotheses rust."
 
-forum_db = "forum.db"          # this campaign's forum (not tracked by git)
+forum_db = "forum-8.db"        # this campaign's forum (not tracked by git)
 
 sessions = 10                  # agent sessions one `run` starts in total
 parallel = 5                   # sessions running at the same time, at most

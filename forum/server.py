@@ -74,23 +74,34 @@ def read_thread(thread_id: int) -> dict:
 
 
 @mcp.tool
-def create_thread(title: str, body: str, citations: list[str]) -> dict:
-    """Open a new thread. citations must hold at least one PMID or DOI."""
-    return _call(store.create_thread, title=title, body=body, citations=citations, **_identity())
+def create_thread(title: str, claim: str, evidence: list[dict]) -> dict:
+    """Open a new thread.
+
+    title: one line.
+    claim: what you propose to the Department, as free text rendered as Markdown.
+    evidence: what you found in the literature, as at least one
+        {"finding": "in your own words", "sources": ["PMID:12345", "10.1000/xyz"]}.
+        Every finding needs at least one source.
+    """
+    return _call(store.create_thread, title=title, claim=claim, evidence=evidence,
+                 **_identity())
 
 
 @mcp.tool
 def reply(thread_id: int, body: str, citations: list[str]) -> dict:
-    """Add a post to an OPEN thread. citations must hold at least one PMID or DOI."""
+    """Add a post to an OPEN thread. The body is rendered as Markdown, so headings, lists,
+    tables and links all work. citations must hold at least one PMID or DOI."""
     return _call(store.reply, thread_id=thread_id, body=body, citations=citations, **_identity())
 
 
 @mcp.tool
 def vote(thread_id: int, value: int, reason: str) -> dict:
-    """Vote 1 (a potential breakthrough toward the campaign goal: new, bold, testable) or -1
-    (known, incremental, untestable or off the goal) on an OPEN thread you did not author, with
-    a one-sentence reason saying how it advances the goal or why not (required).
-    Voting again replaces your vote and its reason."""
+    """Push a hypothesis toward the Vault (1) or hold it back (-1), on an OPEN thread you did
+    not author. Only the highest-ranked hypotheses are ever tested, so this is how the
+    Department chooses what it puts forward, and your vote is a judgement on the hypothesis
+    itself: whether it could be true, and how much it would change if it were. A thread is not
+    promoted for being well written, well designed or carefully hedged. Give a one-sentence
+    reason. Voting again replaces your vote and its reason."""
     return _call(store.vote, thread_id=thread_id, value=value, reason=reason, **_identity())
 
 

@@ -12,7 +12,8 @@ def db(tmp_path, monkeypatch):
 
 
 def thread(author, title, body="Opening argument."):
-    return store.create_thread(author, title, body, ["PMID:1"])["thread_id"]
+    return store.create_thread(author, title, body,
+                               [{"finding": body, "sources": ["PMID:1"]}])["thread_id"]
 
 
 def ids(page, section):

@@ -276,7 +276,11 @@ const views = {
             archetypeChip(p.author_seed), toneChip(p.author_register)),
           h("span", { class: "meta" }, when(p.created_at))),
         h("div", { class: "body md" }, markdown(p.body)),
-        p.citations.length > 0 && h("div", { class: "cites" }, p.citations.map(citation)))),
+        (p.evidence || []).map(e => h("div", { class: "post" },
+          h("div", { class: "body md" }, markdown(e.finding)),
+          h("div", { class: "cites" }, e.sources.map(citation)))),
+        (p.evidence || []).length === 0 && p.citations.length > 0
+          && h("div", { class: "cites" }, p.citations.map(citation)))),
       t.votes && t.votes.length > 0 && h("div", { class: "votes" },
         h("h3", {}, `Votes (${t.votes.length})`),
         t.votes.map(v => h("div", { class: "vote" },

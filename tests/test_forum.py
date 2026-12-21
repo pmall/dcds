@@ -15,13 +15,13 @@ def db(tmp_path, monkeypatch):
 
 
 def new_thread(author="grumpy-sirius", title="Lysosomal pH and nutrient sensing"):
-    return forum.create_thread(author, title, "Opening argument.", ["PMID:1"])["thread_id"]
+    return forum.create_thread(author, title, "Opening claim.", [{"finding": "A finding.", "sources": ["PMID:1"]}])["thread_id"]
 
 
 def test_citations_are_mandatory():
-    for bad in ([], [""], ["  "]):
+    for bad in ([], [{"finding": "f", "sources": []}], [{"finding": "", "sources": ["PMID:1"]}]):
         with pytest.raises(ForumError):
-            forum.create_thread("a", "t", "b", bad)
+            forum.create_thread("a", "t", "claim", bad)
     tid = new_thread()
     with pytest.raises(ForumError):
         forum.reply("b", tid, "reply", [])
@@ -101,7 +101,7 @@ def test_only_registered_agents_take_part():
     tid = new_thread()
     for unknown in ("system", "nobody", ""):
         with pytest.raises(ForumError):
-            forum.create_thread(unknown, "t", "b", ["PMID:1"])
+            forum.create_thread(unknown, "t", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}])
         with pytest.raises(ForumError):
             forum.reply(unknown, tid, "b", ["PMID:1"])
         with pytest.raises(ForumError):
@@ -175,7 +175,7 @@ def test_concurrent_writes():
 
 
 def test_model_and_effort_are_stored_but_hidden_from_agents():
-    tid = forum.create_thread("a", "t", "b", ["PMID:1"], model="m1", effort="low")["thread_id"]
+    tid = forum.create_thread("a", "t", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], model="m1", effort="low")["thread_id"]
     forum.reply("b", tid, "r", ["PMID:2"], model="m2", effort="high")
     assert "model" not in forum.read_thread(tid)["posts"][0]
     posts = forum.read_thread(tid, with_models=True)["posts"]
@@ -206,7 +206,7 @@ def test_web_pages_are_read_only_and_hide_models():
 
     from forum import server
 
-    tid = forum.create_thread("a", "Web <b>title</b>", "body", ["PMID:1"],
+    tid = forum.create_thread("a", "Web <b>title</b>", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}],
                               model="secret-model", effort="max")["thread_id"]
     with TestClient(server.mcp.http_app()) as c:
         assert "DCDS Forum" in c.get("/").text
@@ -215,7 +215,8 @@ def test_web_pages_are_read_only_and_hide_models():
         assert c.get("/api/threads?q=web").json()[0]["thread_id"] == tid
         assert c.get("/api/threads?limit=abc").status_code == 200
         thread = c.get(f"/api/thread/{tid}")
-        assert thread.json()["posts"][0]["body"] == "body"
+        assert thread.json()["posts"][0]["body"] == "claim"
+        assert thread.json()["posts"][0]["evidence"][0]["sources"] == ["PMID:1"]
         forum.vote("b", tid, 1, "worth a test")
         assert c.get(f"/api/thread/{tid}").json()["votes"][0]["reason"] == "worth a test"
         assert "secret-model" not in thread.text + c.get("/api/feed").text

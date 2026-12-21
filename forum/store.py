@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS posts (
     author     TEXT NOT NULL,
     body       TEXT NOT NULL,
     citations  TEXT NOT NULL,
+    evidence   TEXT NOT NULL DEFAULT '[]',
     model      TEXT NOT NULL DEFAULT '',
     effort     TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
@@ -110,6 +111,9 @@ def init_db() -> None:
         for column in ("reason", "voted_at"):
             if column not in have:
                 conn.execute(f"ALTER TABLE votes ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+        # A database made before a thread carried its evidence apart from its claim.
+        if "evidence" not in {r["name"] for r in conn.execute("PRAGMA table_info(posts)")}:
+            conn.execute("ALTER TABLE posts ADD COLUMN evidence TEXT NOT NULL DEFAULT '[]'")
 
 
 def _now() -> str:
@@ -137,6 +141,23 @@ def _citations(citations: list[str], required: bool = True) -> list[str]:
     return cleaned
 
 
+def _evidence(evidence: list) -> list[dict]:
+    """Each entry: what the agent found in the literature, in its own words, with its
+    sources. Both are required, so a finding can always be checked."""
+    if not isinstance(evidence, list) or not evidence:
+        raise ForumError("evidence must hold at least one entry: "
+                         "{'finding': ..., 'sources': [...]}.")
+    cleaned = []
+    for entry in evidence:
+        if not isinstance(entry, dict):
+            raise ForumError("Each evidence entry must be an object with 'finding' and "
+                             "'sources'.")
+        finding = _text(entry.get("finding", ""), "finding")
+        sources = _citations(entry.get("sources") or [])
+        cleaned.append({"finding": finding, "sources": sources})
+    return cleaned
+
+
 def _thread(conn, thread_id: int) -> sqlite3.Row:
     row = conn.execute(f"SELECT {THREAD_COLUMNS} FROM threads t WHERE t.id = ?",
                        (thread_id,)).fetchone()
@@ -153,12 +174,13 @@ def _open_thread(conn, thread_id: int) -> sqlite3.Row:
 
 
 def _add_post(conn, thread_id, author, body, citations, search_text,
-              model="", effort="") -> int:
+              model="", effort="", evidence=()) -> int:
     now = _now()
     post_id = conn.execute(
-        "INSERT INTO posts (thread_id, author, body, citations, model, effort, created_at) "
-        "VALUES (?,?,?,?,?,?,?)",
-        (thread_id, author, body, json.dumps(citations), model, effort, now)).lastrowid
+        "INSERT INTO posts (thread_id, author, body, citations, evidence, model, effort, "
+        "created_at) VALUES (?,?,?,?,?,?,?,?)",
+        (thread_id, author, body, json.dumps(citations), json.dumps(list(evidence)),
+         model, effort, now)).lastrowid
     conn.execute("INSERT INTO search (text, thread_id) VALUES (?, ?)", (search_text, thread_id))
     conn.execute("UPDATE threads SET updated_at = ? WHERE id = ?", (now, thread_id))
     return post_id
@@ -206,10 +228,12 @@ def read_thread(thread_id: int, with_models: bool = False, with_votes: bool = Fa
     with connect() as conn:
         thread = dict(_thread(conn, thread_id))
         rows = conn.execute(f"SELECT p.id AS post_id, p.author, COALESCE(a.display_name, p.author) "
-                            f"AS author_name, p.body, p.citations, p.created_at{extra} "
+                            f"AS author_name, p.body, p.citations, p.evidence, "
+                            f"p.created_at{extra} "
                             "FROM posts p LEFT JOIN agents a ON a.agent_id = p.author "
                             "WHERE p.thread_id = ? ORDER BY p.id", (thread_id,))
-        thread["posts"] = [{**dict(r), "citations": json.loads(r["citations"])} for r in rows]
+        thread["posts"] = [{**dict(r), "citations": json.loads(r["citations"]),
+                            "evidence": json.loads(r["evidence"])} for r in rows]
         if with_votes:
             thread["votes"] = [dict(r) for r in conn.execute(
                 "SELECT v.agent_id, COALESCE(a.display_name, v.agent_id) AS agent_name, "
@@ -271,18 +295,20 @@ def agent_activity(all_agents: bool = False) -> list[dict]:
 
 # ------------------------------------------------------------------ writes
 
-def create_thread(agent_id: str, title: str, body: str, citations: list[str],
+def create_thread(agent_id: str, title: str, claim: str, evidence: list,
                   model: str = "", effort: str = "") -> dict:
-    title, body = _text(title, "title"), _text(body, "body")
-    citations = _citations(citations)
+    title, claim = _text(title, "title"), _text(claim, "claim")
+    evidence = _evidence(evidence)
+    citations = [s for entry in evidence for s in entry["sources"]]
+    searchable = "\n".join([title, claim] + [e["finding"] for e in evidence])
     with connect(write=True) as conn:
         agent_id = check_agent(conn, agent_id)
         now = _now()
         thread_id = conn.execute(
             "INSERT INTO threads (title, author, created_at, updated_at) VALUES (?,?,?,?)",
             (title, agent_id, now, now)).lastrowid
-        post_id = _add_post(conn, thread_id, agent_id, body, citations, f"{title}\n{body}",
-                            model, effort)
+        post_id = _add_post(conn, thread_id, agent_id, claim, citations, searchable,
+                            model, effort, evidence)
     return {"thread_id": thread_id, "post_id": post_id}
 
 

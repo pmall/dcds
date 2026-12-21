@@ -132,8 +132,8 @@ def test_weighted_is_even_on_an_empty_forum():
 
 
 def test_weighted_brings_back_the_agent_that_was_answered():
-    t = store.create_thread("ann", "A claim", "body", ["PMID:1"])["thread_id"]
-    u = store.create_thread("bob", "Another", "body", ["PMID:1"])["thread_id"]
+    t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}])["thread_id"]
+    u = store.create_thread("bob", "Another", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}])["thread_id"]
     store.reply("cy", t, "a challenge", ["PMID:2"])  # ann is answered, bob is not
     scores = weighted.weights(board())
     assert scores["ann"]["conversation"] == 2 and scores["bob"]["conversation"] == 1
@@ -149,7 +149,7 @@ def test_weighted_brings_back_the_agent_that_was_answered():
 
 
 def test_weighted_keeps_tones_and_archetypes_mixed():
-    t = store.create_thread("ann", "A claim", "body", ["PMID:1"])["thread_id"]  # builder, warm
+    t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}])["thread_id"]  # builder, warm
     scores = weighted.weights(board())
     # bob shares ann's archetype, cy her tone, dee neither
     assert scores["cy"]["tone"] < 1 < scores["dee"]["tone"] == scores["bob"]["tone"]
@@ -207,7 +207,7 @@ def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     template = tmp_path / "template.md"
     template.write_text("You are {{agent_name}}. {{personality}}\n{{campaign_question}}\n",
                         encoding="utf-8")
-    t = store.create_thread("ann", "A claim", "body", ["PMID:1"])["thread_id"]
+    t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}])["thread_id"]
     store.reply("bob", t, "a challenge", ["PMID:2"])
     cfg = {"picker": "weighted", "harness": "fake", "model": "m", "effort": "", "slogan": "",
            "question": "Find something new.", "template": template, "vault_description": template,
