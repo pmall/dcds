@@ -13,6 +13,10 @@ from datetime import datetime, timezone
 
 SYSTEM_AUTHOR = "system"
 
+# A claim any one colleague can kill is too fragile, and a wrong refutation would bury it.
+# The second refutation is the Department's verdict: the thread closes.
+STRIKES = 2
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agents (
     agent_id           TEXT PRIMARY KEY,
@@ -36,6 +40,8 @@ CREATE TABLE IF NOT EXISTS posts (
     body       TEXT NOT NULL,
     citations  TEXT NOT NULL,
     evidence   TEXT NOT NULL DEFAULT '[]',
+    kind       TEXT NOT NULL DEFAULT 'discuss'
+        CHECK (kind IN ('claim', 'discuss', 'reject', 'refute', 'system')),
     model      TEXT NOT NULL DEFAULT '',
     effort     TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
@@ -60,18 +66,20 @@ THREAD_COLUMNS = """
     COALESCE((SELECT display_name FROM agents a WHERE a.agent_id = t.author), t.author)
         AS author_name,
     t.status, t.created_at, t.updated_at,
-    (SELECT COALESCE(SUM(value), 0) FROM votes v WHERE v.thread_id = t.id AND v.reason != '') AS score,
+    (SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id
+        AND p.kind IN ('reject', 'refute')) AS refutations,
     (SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id) AS posts
 """
 
-# Where a newcomer is sent is not decided by the votes alone, or the first threads get read,
-# get the votes and stay first. A thread's rank is its votes divided by its age, and its age
-# is the number of threads opened after it: a thread loses ground only when a newer one
-# exists to show instead. NEWER keeps one early vote from weighing too much. The Vault still
-# takes the threads with the most votes (`score`).
+# A claim does not collect approval: it collects attempts to kill it. What the Vault takes
+# is what no colleague has been able to refute, the most discussed of those first. Where a
+# newcomer is sent follows the same order, divided by the thread's age in threads opened
+# after it, so that the first claims do not stay first for ever.
 NEWER = 5
 RANK = f"""(
-    (SELECT COALESCE(SUM(value), 0) FROM votes v WHERE v.thread_id = t.id AND v.reason != '') + 1.0
+    CASE WHEN (SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id
+               AND p.kind IN ('reject', 'refute')) > 0 THEN 0.0
+    ELSE (SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id) + 1.0 END
 ) / ((SELECT MAX(id) FROM threads) - t.id + {NEWER})"""
 
 
@@ -112,8 +120,11 @@ def init_db() -> None:
             if column not in have:
                 conn.execute(f"ALTER TABLE votes ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
         # A database made before a thread carried its evidence apart from its claim.
-        if "evidence" not in {r["name"] for r in conn.execute("PRAGMA table_info(posts)")}:
+        have = {r["name"] for r in conn.execute("PRAGMA table_info(posts)")}
+        if "evidence" not in have:
             conn.execute("ALTER TABLE posts ADD COLUMN evidence TEXT NOT NULL DEFAULT '[]'")
+        if "kind" not in have:
+            conn.execute("ALTER TABLE posts ADD COLUMN kind TEXT NOT NULL DEFAULT 'discuss'")
 
 
 def _now() -> str:
@@ -174,12 +185,12 @@ def _open_thread(conn, thread_id: int) -> sqlite3.Row:
 
 
 def _add_post(conn, thread_id, author, body, citations, search_text,
-              model="", effort="", evidence=()) -> int:
+              model="", effort="", evidence=(), kind="discuss") -> int:
     now = _now()
     post_id = conn.execute(
-        "INSERT INTO posts (thread_id, author, body, citations, evidence, model, effort, "
-        "created_at) VALUES (?,?,?,?,?,?,?,?)",
-        (thread_id, author, body, json.dumps(citations), json.dumps(list(evidence)),
+        "INSERT INTO posts (thread_id, author, body, citations, evidence, kind, model, "
+        "effort, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        (thread_id, author, body, json.dumps(citations), json.dumps(list(evidence)), kind,
          model, effort, now)).lastrowid
     conn.execute("INSERT INTO search (text, thread_id) VALUES (?, ?)", (search_text, thread_id))
     conn.execute("UPDATE threads SET updated_at = ? WHERE id = ?", (now, thread_id))
@@ -188,13 +199,15 @@ def _add_post(conn, thread_id, author, body, citations, search_text,
 
 # ------------------------------------------------------------------ reads
 
-def search_forum(query: str = "", status: str = "OPEN", limit: int = 20,
-                 by_votes: bool = False) -> list[dict]:
+def search_forum(query: str = "", status: str = "ALL", limit: int = 20,
+                 standing_first: bool = False) -> list[dict]:
     """Threads holding every word of the query, the best match first; without a query, the
-    most recently active first. Neutral on purpose: an agent that looks something up must
-    find what matches its words, not what others liked. by_votes puts the most voted first
-    instead: for the Vault and the monitoring page, never for agents."""
-    status = (status or "OPEN").upper()
+    most recently active first, closed threads included: a killed claim is part of what the
+    Department knows. Neutral on purpose: an agent that looks something up must find what
+    matches its words, not what others liked. standing_first puts the unrefuted
+    claims first, the most argued over among them leading: for the Vault and the monitoring
+    page, never for agents."""
+    status = (status or "ALL").upper()
     if status not in ("OPEN", "CLOSED", "ALL"):
         raise ForumError("status must be OPEN, CLOSED or ALL.")
     words = re.findall(r"\w+", query or "")
@@ -209,17 +222,15 @@ def search_forum(query: str = "", status: str = "OPEN", limit: int = 20,
                           key=lambda r: match[r["thread_id"]])
     if status != "ALL":
         rows = [r for r in rows if r["status"] == status]
-    if by_votes:
-        rows.sort(key=lambda r: r["score"], reverse=True)  # stable: ties keep their order
+    if standing_first:  # stable: ties keep their order
+        rows.sort(key=lambda r: (r["refutations"] == 0, r["posts"]), reverse=True)
     return rows[:max(1, limit)]
 
 
 def read_thread(thread_id: int, with_models: bool = False, with_votes: bool = False,
                 with_profiles: bool = False) -> dict:
-    """with_models adds each post's model and effort, with_votes adds who voted what and
-    why, most recent first, leaving out votes without a reason (both for the monitoring
-    page and admin; hidden from agents, so that a vote is never a reaction to the votes
-    already cast). with_profiles adds each author's archetype and social register (monitoring
+    """with_models adds each post's model and effort, with_votes is kept for databases that still hold votes
+    (the monitoring page and admin; never agents). with_profiles adds each author's archetype and social register (monitoring
     page only, for the same reason)."""
     extra = ", p.model, p.effort" if with_models else ""
     if with_profiles:
@@ -228,7 +239,7 @@ def read_thread(thread_id: int, with_models: bool = False, with_votes: bool = Fa
     with connect() as conn:
         thread = dict(_thread(conn, thread_id))
         rows = conn.execute(f"SELECT p.id AS post_id, p.author, COALESCE(a.display_name, p.author) "
-                            f"AS author_name, p.body, p.citations, p.evidence, "
+                            f"AS author_name, p.body, p.citations, p.evidence, p.kind, "
                             f"p.created_at{extra} "
                             "FROM posts p LEFT JOIN agents a ON a.agent_id = p.author "
                             "WHERE p.thread_id = ? ORDER BY p.id", (thread_id,))
@@ -259,7 +270,7 @@ def stats() -> dict:
             "threads_open": one("SELECT COUNT(*) FROM threads WHERE status = 'OPEN'"),
             "threads_closed": one("SELECT COUNT(*) FROM threads WHERE status = 'CLOSED'"),
             "posts": one("SELECT COUNT(*) FROM posts"),
-            "votes": one("SELECT COUNT(*) FROM votes WHERE reason != ''"),
+            "votes": one("SELECT COUNT(*) FROM posts WHERE kind IN ('reject','refute')"),
             "last_post_at": one("SELECT MAX(created_at) FROM posts"),
         }
 
@@ -284,7 +295,8 @@ def agent_activity(all_agents: bool = False) -> list[dict]:
             "SELECT a.agent_id, a.display_name, a.seed_id, a.modifiers, a.personality_prompt, "
             "(SELECT COUNT(*) FROM threads t WHERE t.author = a.agent_id) AS threads, "
             "(SELECT COUNT(*) FROM posts p WHERE p.author = a.agent_id) AS posts, "
-            "(SELECT COUNT(*) FROM votes v WHERE v.agent_id = a.agent_id AND v.reason != '') AS votes, "
+            "(SELECT COUNT(*) FROM posts p WHERE p.author = a.agent_id "
+            "AND p.kind IN ('reject','refute')) AS votes, "
             "(SELECT MAX(created_at) FROM posts p WHERE p.author = a.agent_id) AS last_post_at "
             "FROM agents a")
         out = [{**dict(r), "modifiers": json.loads(r["modifiers"] or "{}"),
@@ -308,37 +320,59 @@ def create_thread(agent_id: str, title: str, claim: str, evidence: list,
             "INSERT INTO threads (title, author, created_at, updated_at) VALUES (?,?,?,?)",
             (title, agent_id, now, now)).lastrowid
         post_id = _add_post(conn, thread_id, agent_id, claim, citations, searchable,
-                            model, effort, evidence)
+                            model, effort, evidence, kind="claim")
     return {"thread_id": thread_id, "post_id": post_id}
 
 
-def reply(agent_id: str, thread_id: int, body: str, citations: list[str],
-          model: str = "", effort: str = "") -> dict:
-    body, citations = _text(body, "body"), _citations(citations)
+def discuss(agent_id: str, thread_id: int, body: str,
+            model: str = "", effort: str = "") -> dict:
+    """A question to the author, or a precision. It leaves the claim standing."""
+    body = _text(body, "body")
     with connect(write=True) as conn:
         agent_id = check_agent(conn, agent_id)
         _open_thread(conn, thread_id)
-        post_id = _add_post(conn, thread_id, agent_id, body, citations, body, model, effort)
+        post_id = _add_post(conn, thread_id, agent_id, body, [], body, model, effort,
+                            kind="discuss")
     return {"thread_id": thread_id, "post_id": post_id}
 
 
-def vote(agent_id: str, thread_id: int, value: int, reason: str,
-         model: str = "", effort: str = "") -> dict:
-    if value not in (1, -1):
-        raise ForumError("value must be 1 or -1.")
-    reason = _text(reason, "reason")  # a vote without a reason is rejected
+def reject(agent_id: str, thread_id: int, reason: str,
+           model: str = "", effort: str = "") -> dict:
+    """The thread holds no hypothesis the Department can use. Counts against it."""
+    reason = _text(reason, "reason")
     with connect(write=True) as conn:
         agent_id = check_agent(conn, agent_id)
         if _open_thread(conn, thread_id)["author"] == agent_id:
-            raise ForumError("You cannot vote on a thread you authored.")
-        conn.execute("INSERT INTO votes (thread_id, agent_id, value, reason, voted_at, model, effort) "
-                     "VALUES (?,?,?,?,?,?,?) "
-                     "ON CONFLICT (thread_id, agent_id) DO UPDATE SET value = excluded.value, "
-                     "reason = excluded.reason, voted_at = excluded.voted_at, "
-                     "model = excluded.model, effort = excluded.effort",
-                     (thread_id, agent_id, value, reason, _now(), model, effort))
-        score = _thread(conn, thread_id)["score"]
-    return {"thread_id": thread_id, "your_vote": value, "score": score}
+            raise ForumError("You cannot reject your own thread.")
+        post_id = _add_post(conn, thread_id, agent_id, reason, [], reason, model, effort,
+                            kind="reject")
+        return _standing(conn, thread_id, post_id)
+
+
+def refute(agent_id: str, thread_id: int, objection: str, evidence: list,
+           model: str = "", effort: str = "") -> dict:
+    """Published findings the claim cannot survive. Counts against it."""
+    objection = _text(objection, "objection")
+    evidence = _evidence(evidence)
+    citations = [s for entry in evidence for s in entry["sources"]]
+    searchable = "\n".join([objection] + [e["finding"] for e in evidence])
+    with connect(write=True) as conn:
+        agent_id = check_agent(conn, agent_id)
+        if _open_thread(conn, thread_id)["author"] == agent_id:
+            raise ForumError("You cannot refute your own thread.")
+        post_id = _add_post(conn, thread_id, agent_id, objection, citations, searchable,
+                            model, effort, evidence, kind="refute")
+        return _standing(conn, thread_id, post_id)
+
+
+def _standing(conn, thread_id: int, post_id: int) -> dict:
+    """After a refutation: the thread closes once STRIKES of them stand against it."""
+    row = _thread(conn, thread_id)
+    if row["refutations"] >= STRIKES and row["status"] == "OPEN":
+        conn.execute("UPDATE threads SET status = 'CLOSED' WHERE id = ?", (thread_id,))
+        row = _thread(conn, thread_id)
+    return {"thread_id": thread_id, "post_id": post_id,
+            "refutations": row["refutations"], "status": row["status"]}
 
 
 # ------------------------------------------------------------------ admin only
@@ -374,7 +408,8 @@ def system_post(thread_id: int, body: str, citations: list[str] | None = None,
     body, citations = _text(body, "body"), _citations(citations or [], required=False)
     with connect(write=True) as conn:
         _open_thread(conn, thread_id)
-        post_id = _add_post(conn, thread_id, SYSTEM_AUTHOR, body, citations, body)
+        post_id = _add_post(conn, thread_id, SYSTEM_AUTHOR, body, citations, body,
+                            kind="system")
         if close:
             conn.execute("UPDATE threads SET status = 'CLOSED' WHERE id = ?", (thread_id,))
     return {"thread_id": thread_id, "post_id": post_id, "status": "CLOSED" if close else "OPEN"}

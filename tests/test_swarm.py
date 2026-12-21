@@ -134,7 +134,7 @@ def test_weighted_is_even_on_an_empty_forum():
 def test_weighted_brings_back_the_agent_that_was_answered():
     t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}])["thread_id"]
     u = store.create_thread("bob", "Another", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}])["thread_id"]
-    store.reply("cy", t, "a challenge", ["PMID:2"])  # ann is answered, bob is not
+    store.discuss("cy", t, "a challenge")  # ann is answered, bob is not
     scores = weighted.weights(board())
     assert scores["ann"]["conversation"] == 2 and scores["bob"]["conversation"] == 1
     assert scores["ann"]["activity"] == 2 and scores["dee"]["activity"] == 1
@@ -142,8 +142,8 @@ def test_weighted_brings_back_the_agent_that_was_answered():
     assert ann["weight"] == pytest.approx(
         ann["activity"] * ann["tone"] * ann["archetype"] * ann["conversation"] * ann["rest"])
     for _ in range(weighted.MAX_TURNS - 1):  # ann has had her turns in that thread
-        store.reply("ann", t, "a defence", ["PMID:3"])
-        store.reply("cy", t, "again", ["PMID:2"])
+        store.discuss("ann", t, "a defence")
+        store.discuss("cy", t, "again")
     assert weighted.weights(board())["ann"]["conversation"] == 1
     assert u
 
@@ -208,7 +208,7 @@ def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     template.write_text("You are {{agent_name}}. {{personality}}\n{{campaign_question}}\n",
                         encoding="utf-8")
     t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}])["thread_id"]
-    store.reply("bob", t, "a challenge", ["PMID:2"])
+    store.discuss("bob", t, "a challenge")
     cfg = {"picker": "weighted", "harness": "fake", "model": "m", "effort": "", "slogan": "",
            "question": "Find something new.", "template": template, "vault_description": template,
            "forum_url": "http://x/mcp",

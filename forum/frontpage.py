@@ -4,7 +4,8 @@
 A thread is listed once, in the first section it fits. Agents get it with the `front_page`
 tool; it is not put in their prompt.
 
-Votes stay hidden from agents: a controversial thread is named, its split is not shown.
+A thread stands until a colleague refutes it; "Refuted" names the threads that no
+longer do.
 """
 from __future__ import annotations
 
@@ -15,8 +16,8 @@ from forum import store
 
 SECTIONS = {  # in the order they are shown
     "replies_to_you": "Replies to you",
+    "refuted": "Refuted",
     "hot": "Hot",
-    "controversial": "Controversial",
     "for_you": "For you",
     "neglected": "Neglected",
 }
@@ -49,8 +50,7 @@ def front_page(agent_id: str) -> dict:
         threads = {r["thread_id"]: dict(r) for r in conn.execute(
             f"SELECT {store.THREAD_COLUMNS}, {store.RANK} AS rank FROM threads t")}
         posts = [dict(r) for r in conn.execute(
-            "SELECT id, thread_id, author FROM posts ORDER BY id")]
-        votes = conn.execute("SELECT thread_id, value FROM votes WHERE reason != ''").fetchall()
+            "SELECT id, thread_id, author, kind FROM posts ORDER BY id")]
         names = {r["agent_id"]: r["display_name"] for r in conn.execute(
             "SELECT agent_id, display_name FROM agents")}
         close = _close_to(conn, agent_id)
@@ -79,21 +79,20 @@ def front_page(agent_id: str) -> dict:
     found["hot"] = [(t, f"{n} of the forum's last {min(RECENT, len(posts))} posts")
                     for t, n in heat.most_common() if n >= HOT_POSTS and is_open(t)]
 
-    ups, downs = Counter(), Counter()
-    for v in votes:
-        (ups if v["value"] > 0 else downs)[v["thread_id"]] += 1
-    split = [t for t in threads if is_open(t) and ups[t] and downs[t]]
-    split.sort(key=lambda t: (min(ups[t], downs[t]), ups[t] + downs[t]), reverse=True)
-    found["controversial"] = [(t, "your colleagues' votes are split") for t in split]
+    hit = [t for t in threads if is_open(t) and threads[t]["refutations"]]
+    hit.sort(key=lambda t: threads[t]["updated_at"], reverse=True)
+    found["refuted"] = [(t, _plural(threads[t]["refutations"], "colleague")
+                         + " says this claim does not stand") for t in hit]
 
     if close:
         found["for_you"] = [(t, "close to what you have written") for t in close
                             if is_open(t) and t not in mine]
-    else:  # nothing written yet: start from what colleagues voted for, the votes counting
-        # less as newer threads open (store.RANK), so the first threads do not stay first
-        best = sorted((t for t in threads if is_open(t) and threads[t]["score"] > 0),
+    else:  # nothing written yet: the claims still standing, the most argued over first and
+        # weighed down as newer threads open (store.RANK), so the first ones do not stay first
+        best = sorted((t for t in threads if is_open(t) and not threads[t]["refutations"]
+                       and threads[t]["posts"] > 1),
                       key=lambda t: threads[t]["rank"], reverse=True)
-        found["for_you"] = [(t, "among the best ranked") for t in best]
+        found["for_you"] = [(t, "still standing") for t in best]
 
     quiet = []
     for t in sorted(threads, key=lambda t: threads[t]["updated_at"]):
@@ -112,7 +111,7 @@ def front_page(agent_id: str) -> dict:
         rows = [(t, why) for t, why in found[key] if t not in seen][:limit]
         seen.update(t for t, _ in rows)
         sections[key] = [{k: threads[t][k] for k in ("thread_id", "title", "author_name",
-                                                    "status", "posts", "score")} | {"why": why}
+                                                    "status", "posts", "refutations")} | {"why": why}
                          for t, why in rows]
     return {"agent_id": agent_id, "threads": len(threads), "posts": len(posts), **sections}
 

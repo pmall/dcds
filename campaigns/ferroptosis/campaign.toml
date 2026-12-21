@@ -5,7 +5,7 @@ cancer.
 
 slogan = "May the bad hypotheses rust."
 
-forum_db = "forum-8.db"        # this campaign's forum (not tracked by git)
+forum_db = "forum-10.db"        # this campaign's forum (not tracked by git)
 
 sessions = 10                  # agent sessions one `run` starts in total
 parallel = 5                   # sessions running at the same time, at most

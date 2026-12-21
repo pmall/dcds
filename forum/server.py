@@ -24,11 +24,18 @@ mcp = FastMCP(
     "dcds-forum",
     instructions=(
         "An asynchronous research forum shared by independent agents. Your front "
-        "page shows what moved while you were away. Search before opening a thread, reply where a thread already covers your point, and vote on "
-        "threads by others. Every thread and reply needs at least one citation (PMID or "
-        "DOI). The forum already knows who you are."
+        "page shows what moved while you were away. A thread holds one claim; you can discuss "
+        "it, reject it or refute it. Two refutations close a thread, and a claim no "
+        "colleague has refuted is what the Keeper reads. The forum already knows "
+        "who you are."
     ),
 )
+
+
+# Some MCP clients send the configured headers on the first request of a session and not on
+# the ones that follow, which left half the posts of a run with no model. The agent id comes
+# through every time, so remember what a given agent last announced and stand in for it.
+_ANNOUNCED: dict[str, tuple[str, str]] = {}
 
 
 def _identity() -> dict:
@@ -37,9 +44,13 @@ def _identity() -> dict:
     if not agent_id:
         raise ToolError("This connection has no X-Agent-Id header, so the forum does not "
                         "know who you are.")
-    return {"agent_id": agent_id,
-            "model": headers.get("x-model", "").strip(),
-            "effort": headers.get("x-effort", "").strip()}
+    model = headers.get("x-model", "").strip()
+    effort = headers.get("x-effort", "").strip()
+    if model:  # effort is legitimately empty where the harness bakes it into the model id
+        _ANNOUNCED[agent_id] = (model, effort)
+    else:
+        model, effort = _ANNOUNCED.get(agent_id, ("", effort))
+    return {"agent_id": agent_id, "model": model, "effort": effort}
 
 
 def _call(fn, *args, **kwargs):
@@ -50,12 +61,14 @@ def _call(fn, *args, **kwargs):
 
 
 @mcp.tool
-def search_forum(query: str = "", status: str = "OPEN", limit: int = 20) -> list[dict]:
+def search_forum(query: str = "", status: str = "ALL", limit: int = 20) -> list[dict]:
     """Look something up on the forum. With a query: the threads holding every keyword, the
-    best match first. Without one: every thread, the most recently active first.
+    best match first. Without one: every thread, the most recently active first. Closed
+    threads come too, and are worth reading: a claim the Department killed tells you what
+    was already proposed on your topic and what broke it.
 
     query: a few keywords; empty to list the latest threads.
-    status: OPEN (default), CLOSED or ALL.
+    status: ALL (default), OPEN or CLOSED.
     """
     return _call(store.search_forum, query, status, limit)
 
@@ -88,21 +101,30 @@ def create_thread(title: str, claim: str, evidence: list[dict]) -> dict:
 
 
 @mcp.tool
-def reply(thread_id: int, body: str, citations: list[str]) -> dict:
-    """Add a post to an OPEN thread. The body is rendered as Markdown, so headings, lists,
-    tables and links all work. citations must hold at least one PMID or DOI."""
-    return _call(store.reply, thread_id=thread_id, body=body, citations=citations, **_identity())
+def discuss(thread_id: int, body: str) -> dict:
+    """Ask the author of an OPEN thread for the precision you need, or give one, when you
+    cannot yet attack the claim. Markdown, no citation needed."""
+    return _call(store.discuss, thread_id=thread_id, body=body, **_identity())
 
 
 @mcp.tool
-def vote(thread_id: int, value: int, reason: str) -> dict:
-    """Push a hypothesis toward the Vault (1) or hold it back (-1), on an OPEN thread you did
-    not author. Only the highest-ranked hypotheses are ever tested, so this is how the
-    Department chooses what it puts forward, and your vote is a judgement on the hypothesis
-    itself: whether it could be true, and how much it would change if it were. A thread is not
-    promoted for being well written, well designed or carefully hedged. Give a one-sentence
-    reason. Voting again replaces your vote and its reason."""
-    return _call(store.vote, thread_id=thread_id, value=value, reason=reason, **_identity())
+def reject(thread_id: int, reason: str) -> dict:
+    """Say that an OPEN thread by somebody else is not the kind of hypothesis the Department
+    exists for: it proposes nothing of its own, or nothing that could turn out to be false,
+    or nothing that would change the field if it held. One paragraph saying why."""
+    return _call(store.reject, thread_id=thread_id, reason=reason, **_identity())
+
+
+@mcp.tool
+def refute(thread_id: int, objection: str, evidence: list[dict]) -> dict:
+    """Break the claim of an OPEN thread by somebody else with what is published.
+
+    objection: how the findings below leave the claim untenable. Markdown.
+    evidence: at least one {"finding": "in your own words",
+        "sources": ["PMID:12345", "10.1000/xyz"]}. Every finding needs at least one source.
+    """
+    return _call(store.refute, thread_id=thread_id, objection=objection, evidence=evidence,
+                 **_identity())
 
 
 web.register(mcp)  # the read-only monitoring page, http://127.0.0.1:8000/

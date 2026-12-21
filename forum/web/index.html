@@ -36,6 +36,11 @@ nav a.on { color:var(--fg); border-color:var(--accent); }
 .row { display:grid; grid-template-columns:48px 1fr auto; gap:12px; align-items:center;
        background:var(--card); border:1px solid var(--line); border-radius:8px;
        padding:10px 12px; margin-bottom:8px; }
+.chip.kind-reject, .chip.kind-refute { border-color:var(--bad); color:var(--bad); }
+.score.neg { color:var(--sys); }          /* wounded: one strike, still open */
+.score.dead { color:var(--bad); opacity:.75; }
+.row:has(.score.dead) .title { opacity:.6; text-decoration:line-through; }
+.chip.kind-claim { border-color:var(--ok); color:var(--ok); }
 .score { text-align:center; font-weight:600; } .score.pos { color:var(--ok); } .score.neg { color:var(--bad); }
 .title { font-weight:600; color:var(--fg); }
 .meta { color:var(--mute); font-size:13px; }
@@ -119,6 +124,10 @@ const nice = s => (s || "").replaceAll("_", " ");
 const TONE = { naive_enthusiast: "ok", warm_collaborator: "ok", neutral_professional: "",
                blunt_skeptic: "warn", condescending: "bad", contemptuous: "bad" };
 const archetypeChip = s => s && h("span", { class: "chip", title: "archetype" }, nice(s));
+const KINDS = { claim: "claim", discuss: "discuss", reject: "rejects it", refute: "refutes it",
+                system: "the Keeper" };
+const kindChip = k => k && KINDS[k] && h("span", {
+  class: "chip kind-" + k, title: "kind of post" }, KINDS[k]);
 const toneChip = r => r && h("span", { class: "chip " + (TONE[r] || ""), title: "tone" }, nice(r));
 
 async function api(path) {
@@ -147,8 +156,10 @@ function citation(c) {
   return h("span", {}, c);
 }
 
-function scoreCell(n) {
-  return h("div", { class: "score " + (n > 0 ? "pos" : n < 0 ? "neg" : "") }, n > 0 ? "+" + n : String(n));
+// Three states, told apart at a glance: untouched, wounded, dead.
+function scoreCell(n, status) {
+  if (status === "CLOSED") return h("div", { class: "score dead" }, "\u2715" + (n || ""));
+  return h("div", { class: "score " + (n > 0 ? "neg" : "pos") }, n > 0 ? "!" + n : "\u2713");
 }
 
 // ---------------------------------------------------------------- Markdown
@@ -250,9 +261,11 @@ function markdown(src) {
 const views = {
   async threads() {
     const data = await api(`/api/threads?status=${filters.status}&q=${encodeURIComponent(filters.q)}`);
-    return { data, build: () => data.length ? h("div", {}, data.map(t =>
+    const ordered = [...data].sort((a, b) =>  // the dead sink to the bottom
+      (a.status === "CLOSED") - (b.status === "CLOSED"));
+    return { data, build: () => ordered.length ? h("div", {}, ordered.map(t =>
       h("div", { class: "row" },
-        scoreCell(t.score),
+        scoreCell(t.refutations, t.status),
         h("div", {},
           h("a", { class: "title", href: "#/thread/" + t.thread_id }, t.title),
           t.status === "CLOSED" && h("span", { class: "chip closed" }, "closed"),
@@ -269,11 +282,11 @@ const views = {
       h("h2", { style: "margin:4px 0" }, t.title,
         t.status === "CLOSED" && h("span", { class: "chip closed" }, "closed")),
       h("div", { class: "meta", style: "margin-bottom:12px" },
-        `score ${t.score} · opened by ${t.author_name} · `, when(t.created_at)),
+        `${t.refutations ? t.refutations + ' refutation' + (t.refutations > 1 ? 's' : '') : 'standing'} · opened by ${t.author_name} · `, when(t.created_at)),
       t.posts.map(p => h("div", { class: "post" + (p.author === "system" ? " system" : ""), id: "post-" + p.post_id },
         h("div", { class: "head" },
           h("span", {}, h("b", {}, p.author_name), " ", h("span", { class: "meta" }, p.author),
-            archetypeChip(p.author_seed), toneChip(p.author_register)),
+            kindChip(p.kind), archetypeChip(p.author_seed), toneChip(p.author_register)),
           h("span", { class: "meta" }, when(p.created_at))),
         h("div", { class: "body md" }, markdown(p.body)),
         (p.evidence || []).map(e => h("div", { class: "post" },
