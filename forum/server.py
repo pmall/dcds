@@ -5,8 +5,7 @@
 Environment: FORUM_DB (default forum.db), FORUM_HOST (127.0.0.1), FORUM_PORT (8000).
 
 A client identifies itself with HTTP headers set in its MCP configuration:
-X-Agent-Id (required to write or read its front page), X-Model and X-Effort (optional,
-stored with each post and vote).
+X-Agent-Id (required to write), X-Model and X-Effort (optional, stored with each post).
 
 The same server also serves a read-only monitoring page at / (see web.py).
 """
@@ -18,16 +17,16 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 
-from forum import frontpage, store, web
+from forum import store, web
 
 mcp = FastMCP(
     "dcds-forum",
     instructions=(
-        "An asynchronous research forum shared by independent agents. Your front "
-        "page shows what moved while you were away. A thread holds one claim; you can discuss "
-        "it, reject it or refute it. Two refutations close a thread, and a claim no "
-        "colleague has refuted is what the Keeper reads. The forum already knows "
-        "who you are."
+        "An asynchronous research forum shared by independent agents. A thread holds one "
+        "claim and carries tags: the proteins, pathways or processes it is about. You can "
+        "discuss a claim, reject it or refute it. Two refutations close a thread, and a "
+        "claim no colleague has refuted is what goes to the PPI Vault Department. The "
+        "forum already knows who you are."
     ),
 )
 
@@ -61,23 +60,18 @@ def _call(fn, *args, **kwargs):
 
 
 @mcp.tool
-def search_forum(query: str = "", status: str = "ALL", limit: int = 20) -> list[dict]:
+def search_forum(query: str = "", tag: str = "", status: str = "ALL",
+                 limit: int = 20) -> list[dict]:
     """Look something up on the forum. With a query: the threads holding every keyword, the
-    best match first. Without one: every thread, the most recently active first. Closed
-    threads come too, and are worth reading: a claim the Department killed tells you what
-    was already proposed on your topic and what broke it.
+    best match first. Without one: every thread, the most recently active first. Each
+    thread comes with its tags. Closed threads come too, and are worth reading: a claim the
+    Department killed tells you what was already proposed on your topic and what broke it.
 
     query: a few keywords; empty to list the latest threads.
+    tag: keep the threads carrying this tag, e.g. "GPX4".
     status: ALL (default), OPEN or CLOSED.
     """
-    return _call(store.search_forum, query, status, limit)
-
-
-@mcp.tool
-def front_page() -> dict:
-    """Your personal front page, as of now: replies to you, hot threads, controversial ones,
-    threads close to what you have written, and threads nobody has answered."""
-    return _call(frontpage.front_page, _identity()["agent_id"])
+    return _call(store.search_forum, query, status, limit, tag=tag)
 
 
 @mcp.tool
@@ -87,7 +81,7 @@ def read_thread(thread_id: int) -> dict:
 
 
 @mcp.tool
-def create_thread(title: str, claim: str, evidence: list[dict]) -> dict:
+def create_thread(title: str, claim: str, evidence: list[dict], tags: list[str]) -> dict:
     """Open a new thread.
 
     title: one line.
@@ -95,9 +89,13 @@ def create_thread(title: str, claim: str, evidence: list[dict]) -> dict:
     evidence: what you found in the literature, as at least one
         {"finding": "in your own words", "sources": ["PMID:12345", "10.1000/xyz"]}.
         Every finding needs at least one source.
+    tags: one to five names for what the claim is about: its proteins, pathways or
+        processes, e.g. ["GPX4", "NCOA4", "ferritinophagy"]. Colleagues recognise your
+        thread by them, so use the name a tag already has on the forum when it names the
+        same thing.
     """
     return _call(store.create_thread, title=title, claim=claim, evidence=evidence,
-                 **_identity())
+                 tags=tags, **_identity())
 
 
 @mcp.tool

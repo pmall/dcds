@@ -1,4 +1,4 @@
-"""The default picker: a weighted draw. Each free agent gets a weight, the product of five
+"""The default picker: a weighted draw. Each free agent gets a weight, the product of four
 factors read from the forum, and one agent is drawn with a chance proportional to it.
 
     activity      1 + its posts. Agents that take part come back more often, so a core of
@@ -8,28 +8,25 @@ factors read from the forum, and one agent is drawn with a chance proportional t
                   sessions the forum's content converges to an even mix of tones and of
                   archetypes. An agent running now counts as the posts it is about to
                   write, so agents started close together do not all get the same tone.
-    conversation  larger for each thread where colleagues posted after its last post: an
-                  answered agent comes back to answer. A thread where it already posted
-                  MAX_TURNS times no longer counts, so two agents cannot call each other
-                  back and forth for ever.
     rest          near 0 right after its own start, back to 1 over the next few starts of
                   the run.
+
+Nothing calls an agent back to a thread: who answered whom plays no part. A claim is
+picked up by whoever comes next, its author or not, so the forum stays a matter of which
+temperament meets which thread.
 
 It is a draw, not a ranking: the best weight is only the most likely pick.
 """
 from __future__ import annotations
 
 import math
-from collections import Counter, defaultdict
+from collections import Counter
 
 from swarm.pickers.base import free_agents
 
 CORE = 1.0          # exponent on activity: higher makes a tighter core, 0 ignores activity
 BALANCE = 2.0       # exponent on tone and archetype: higher evens the forum out faster
 EXPECTED_POSTS = 2  # posts a running agent is counted for, until its real ones arrive
-ANSWER = 1.0        # weight added per thread waiting for the agent's answer
-MAX_WAITING = 3     # threads waiting that count, at most
-MAX_TURNS = 3       # posts in one thread after which it stops calling the agent back
 REST = 4.0          # starts it takes an agent to recover about two thirds of its weight
 
 
@@ -55,18 +52,6 @@ def weights(board: dict) -> dict[str, dict]:
     tone_factor = _balance(tones, {a["tone"] for a in board["agents"]})
     archetype_factor = _balance(archetypes, {a["seed_id"] for a in board["agents"]})
 
-    open_threads = {t["id"] for t in board["threads"] if t["status"] == "OPEN"}
-    by_thread = defaultdict(list)
-    for p in board["posts"]:  # the system's posts count as answers too
-        if p["thread_id"] in open_threads:
-            by_thread[p["thread_id"]].append(p["author"])
-    waiting = Counter()
-    for authors in by_thread.values():
-        for a in set(authors) & by_id.keys():
-            last = len(authors) - 1 - authors[::-1].index(a)
-            if last < len(authors) - 1 and authors.count(a) < MAX_TURNS:
-                waiting[a] += 1
-
     last_start = {a: i for i, a in enumerate(board["starts"])}
     out = {}
     for a in free_agents(board):
@@ -76,7 +61,6 @@ def weights(board: dict) -> dict[str, dict]:
             "activity": (1 + wrote[i]) ** CORE,
             "tone": tone_factor[a["tone"]],
             "archetype": archetype_factor[a["seed_id"]],
-            "conversation": 1 + ANSWER * min(waiting[i], MAX_WAITING),
             "rest": 1.0 if since is None else 1 - math.exp(-since / REST),
         }
         out[i] = {**factors, "weight": math.prod(factors.values())}

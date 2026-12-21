@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Agent roster: generate, validate, export and sample scientific personalities.
+"""Agent rosters: generate, validate, export and sample scientific personalities.
 
-    python agent_roster.py generate            # data/*.json -> roster.jsonl + roster.csv
+A roster is a folder here, named by its id: `<id>/seeds.json` (its archetypes and
+modifiers) and the `<id>/roster.jsonl` generated from it. `names.json` is shared. A
+campaign names the roster it wants (`roster` in campaign.toml).
+
+    python agent_roster.py generate            # classic/seeds.json -> roster.jsonl + roster.csv
     python agent_roster.py generate --per-seed 6   # a drawn roster: 6 variations of each seed
     python agent_roster.py validate            # check roster.jsonl against the contract
     python agent_roster.py sample -n 10        # stratified draw, JSONL on stdout
     python agent_roster.py export-csv          # roster.jsonl -> roster.csv
+    python agent_roster.py --roster reviewers generate --per-seed 6   # another roster
 
 Standard library only.
 """
@@ -22,10 +27,8 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SEEDS_PATH = ROOT / "data" / "seeds.json"
-NAMES_PATH = ROOT / "data" / "names.json"
-ROSTER_PATH = ROOT / "roster.jsonl"
-CSV_PATH = ROOT / "roster.csv"
+NAMES_PATH = ROOT / "names.json"
+DEFAULT = "classic"
 
 NAME_SEED = 20261219  # fixes the name shuffle so regeneration is reproducible
 DRAW_SEED = 20261219  # fixes which variations `generate --per-seed` keeps
@@ -34,18 +37,33 @@ FIELDS = ["agent_id", "display_name", "seed_id", "modifiers", "personality_promp
 
 # ---------------------------------------------------------------- I/O
 
-def load_roster(path: Path | str = ROSTER_PATH) -> list[dict]:
-    with open(path, encoding="utf-8") as f:
+def rosters() -> list[str]:
+    """The ids of the rosters here: every folder holding a seeds.json."""
+    return sorted(p.parent.name for p in ROOT.glob("*/seeds.json"))
+
+
+def roster_dir(roster: str = DEFAULT) -> Path:
+    if roster not in rosters():
+        raise SystemExit(f"No roster '{roster}': there is {', '.join(rosters())}.")
+    return ROOT / roster
+
+
+def roster_path(roster: str = DEFAULT) -> Path:
+    return roster_dir(roster) / "roster.jsonl"
+
+
+def load_roster(path: Path | str | None = None) -> list[dict]:
+    with open(path or roster_path(), encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
 
 
-def write_roster(agents: list[dict], path: Path | str = ROSTER_PATH) -> None:
+def write_roster(agents: list[dict], path: Path | str) -> None:
     with open(path, "w", encoding="utf-8") as f:
         for a in agents:
             f.write(json.dumps(a, ensure_ascii=False) + "\n")
 
 
-def export_csv(agents: list[dict], path: Path | str = CSV_PATH) -> None:
+def export_csv(agents: list[dict], path: Path | str) -> None:
     dims = list(agents[0]["modifiers"]) if agents else []
     with open(path, "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
@@ -65,11 +83,12 @@ def _key(agent: dict) -> tuple:
     return (agent["seed_id"], *sorted(agent["modifiers"].items()))
 
 
-def _name_stream(taken: set[str], n_needed: int, names: dict):
-    """Yield unused 'Adjective Celestial' names, spreading reuse of each word evenly."""
+def _name_stream(taken: set[str], n_needed: int, names: dict, roster: str = DEFAULT):
+    """Yield unused 'Adjective Celestial' names, spreading reuse of each word evenly. Each
+    roster shuffles the names its own way, so two rosters do not share their agents' names."""
     adjs, stars = names["adjectives"], names["celestial"]
     pairs = [f"{a} {s}" for a in adjs for s in stars]
-    random.Random(NAME_SEED).shuffle(pairs)
+    random.Random(NAME_SEED if roster == DEFAULT else f"{NAME_SEED}:{roster}").shuffle(pairs)
     total = len(taken) + n_needed
     if total > len(pairs):
         raise SystemExit(f"Name pool too small: {total} agents, {len(pairs)} names.")
@@ -98,24 +117,29 @@ def _draw(combos: list[dict], dims: dict, k: int, rng: random.Random) -> list[di
     return [pools[order[i % len(order)]].pop() for i in range(k)]
 
 
-def generate(existing: list[dict] | None = None, per_seed: int | None = None) -> list[dict]:
+def generate(existing: list[dict] | None = None, per_seed: int | None = None,
+             roster: str = DEFAULT) -> list[dict]:
     """Cross every seed with every modifier combination, or keep `per_seed` of them.
 
     A dimension listed under "shared" has one sentence per value for all seeds
-    (the social register); the others have one per seed.
+    (the social register); the others have one per seed. A seed that carries no sentence
+    for a value has no variation with it: that is how a roster gives an archetype one
+    posture only (see reviewers/seeds.json).
 
     Agents already present in `existing` (same seed_id + modifiers) keep their
     name, so adding seeds or modifier values never renames anyone.
     """
-    spec = json.loads(SEEDS_PATH.read_text(encoding="utf-8"))
+    spec = json.loads((roster_dir(roster) / "seeds.json").read_text(encoding="utf-8"))
     names = json.loads(NAMES_PATH.read_text(encoding="utf-8"))
     dims, shared = spec["modifiers"], spec.get("shared", [])
     combos = [dict(zip(dims, values)) for values in itertools.product(*dims.values())]
 
     agents = []
     for seed in spec["seeds"]:
-        chosen = combos if per_seed is None else _draw(
-            combos, dims, per_seed, random.Random(f"{DRAW_SEED}:{seed['seed_id']}"))
+        own = [c for c in combos  # the variations this seed has a sentence for
+               if all(c[d] in seed[d] for d in dims if d not in shared)]
+        chosen = own if per_seed is None else _draw(
+            own, dims, per_seed, random.Random(f"{DRAW_SEED}:{seed['seed_id']}"))
         for mods in chosen:
             prompt = " ".join((spec[dim] if dim in shared else seed[dim])[value]
                               for dim, value in mods.items())
@@ -125,7 +149,7 @@ def generate(existing: list[dict] | None = None, per_seed: int | None = None) ->
     kept = {_key(a): a["display_name"] for a in existing or []}
     kept = {k: v for k, v in kept.items() if k in {_key(a) for a in agents}}
     taken = set(kept.values())
-    stream = _name_stream(taken, len(agents) - len(kept), names)
+    stream = _name_stream(taken, len(agents) - len(kept), names, roster)
 
     out = []
     for a in agents:
@@ -187,6 +211,7 @@ def sample(n: int, roster: list[dict] | None = None,
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--roster", default=DEFAULT, help=f"which roster: {', '.join(rosters())}")
     sub = p.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("generate", help="build roster.jsonl and roster.csv from data/")
     g.add_argument("--fresh", action="store_true",
@@ -201,28 +226,31 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--seed", type=int, default=None, help="RNG seed for a reproducible draw")
     s.add_argument("--names", action="store_true", help="print a short table instead of JSONL")
     args = p.parse_args(argv)
+    path = roster_path(args.roster)
+    csv_path = path.with_suffix(".csv")
 
     if args.cmd == "generate":
-        existing = load_roster() if ROSTER_PATH.exists() and not args.fresh else []
-        agents = generate(existing, args.per_seed)
+        existing = load_roster(path) if path.exists() and not args.fresh else []
+        agents = generate(existing, args.per_seed, args.roster)
         errors = validate(agents)
         if errors:
             print("\n".join(errors), file=sys.stderr)
             return 1
-        write_roster(agents)
-        export_csv(agents)
+        write_roster(agents, path)
+        export_csv(agents, csv_path)
         n_seeds = len({a["seed_id"] for a in agents})
-        print(f"{len(agents)} agents from {n_seeds} seeds -> {ROSTER_PATH.name}, {CSV_PATH.name}")
+        print(f"{len(agents)} agents from {n_seeds} seeds -> {args.roster}/{path.name}, "
+              f"{args.roster}/{csv_path.name}")
     elif args.cmd == "validate":
-        agents = load_roster()
+        agents = load_roster(path)
         errors = validate(agents)
         print("\n".join(errors) if errors else f"OK: {len(agents)} agents")
         return 1 if errors else 0
     elif args.cmd == "export-csv":
-        export_csv(load_roster())
-        print(f"wrote {CSV_PATH.name}")
+        export_csv(load_roster(path), csv_path)
+        print(f"wrote {args.roster}/{csv_path.name}")
     elif args.cmd == "sample":
-        for a in sample(args.n, rng=args.seed):
+        for a in sample(args.n, load_roster(path), rng=args.seed):
             if args.names:
                 print(f"{a['display_name']:<28}{a['seed_id']:<36}"
                       + " / ".join(a["modifiers"].values()))

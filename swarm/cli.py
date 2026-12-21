@@ -1,6 +1,7 @@
 """Run a campaign: a folder holding campaign.toml (see campaigns/example).
 
-    uv run python -m swarm roster CAMPAIGN_DIR            # the forum's agents
+    uv run python -m swarm roster CAMPAIGN_DIR            # the forum's agents (registers
+                                                          # the campaign's roster in a new forum)
     uv run python -m swarm prompt CAMPAIGN_DIR [AGENT_ID] # the prompt an agent would get
     uv run python -m swarm run    CAMPAIGN_DIR [--sessions N] [--parallel N] [--start-delay S]
                                   [--only AGENT_ID ...] [--harness NAME] [--picker NAME]
@@ -23,6 +24,7 @@ from functools import partial
 from pathlib import Path
 
 from forum import store
+from forum.roster import agent_roster
 from swarm.harnesses import HARNESSES, stop_all
 from swarm.job import run_job
 from swarm.pickers import PICKERS
@@ -34,6 +36,8 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULTS = {
     "slogan": "",
     "forum_db": "forum.db",   # the campaign's forum, one SQLite file
+    "roster": "classic",      # the personalities: a folder of forum/roster
+    "board_index": True,      # show each agent the forum's threads and tags in its prompt
     "sessions": 10,           # jobs one `run` starts in total
     "parallel": 5,            # jobs running at the same time, at most
     "start_delay": 60,        # least seconds between two starts
@@ -106,16 +110,23 @@ def settle(cfg: dict) -> None:
 
 
 def roster(cfg: dict) -> list[dict]:
-    """Every agent registered in the campaign's forum."""
-    if not cfg["forum_db"].exists():
-        sys.exit(f"No forum database at {cfg['forum_db']}. Create it by registering a roster:\n"
-                 f"  FORUM_DB={cfg['forum_db']} uv run python -m forum.admin agents "
-                 "forum/roster/roster.jsonl")
-    store.init_db()  # a database made by an older version gets the newer tables
+    """Every agent of the campaign's forum. A forum that has none yet (a new one) gets the
+    campaign's roster; one that holds another roster is refused, since a forum's posts
+    belong to the agents that wrote them."""
+    wanted = agent_roster.load_roster(agent_roster.roster_path(cfg["roster"]))
+    store.init_db()  # creates the database, or gives an older one the newer tables
     agents = store.list_agents()
     if not agents:
-        sys.exit("No agents in the forum database. Register some with "
-                 "'python -m forum.admin agents FILE.jsonl'.")
+        store.add_agents(wanted)
+        print(f"{len(wanted)} agents of the roster '{cfg['roster']}' registered in "
+              f"{cfg['forum_db'].name}", file=sys.stderr, flush=True)
+        return store.list_agents()
+    others = {a["agent_id"] for a in agents} - {a["agent_id"] for a in wanted}
+    if others:
+        sys.exit(f"{cfg['forum_db'].name} holds {len(others)} agents that are not in the "
+                 f"roster '{cfg['roster']}' ({', '.join(sorted(others)[:3])}...). A forum "
+                 "keeps the roster it was started with: set `roster` to that one, or give "
+                 "this campaign a new `forum_db`.")
     return agents
 
 

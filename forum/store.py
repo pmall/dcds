@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS threads (
     author     TEXT NOT NULL,
     status     TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'CLOSED')),
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    tags       TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS posts (
     id         INTEGER PRIMARY KEY,
@@ -62,7 +63,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, thread_id UNINDEXED);
 """
 
 THREAD_COLUMNS = """
-    t.id AS thread_id, t.title, t.author,
+    t.id AS thread_id, t.title, t.tags, t.author,
     COALESCE((SELECT display_name FROM agents a WHERE a.agent_id = t.author), t.author)
         AS author_name,
     t.status, t.created_at, t.updated_at,
@@ -71,16 +72,10 @@ THREAD_COLUMNS = """
     (SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id) AS posts
 """
 
-# A claim does not collect approval: it collects attempts to kill it. What the Vault takes
-# is what no colleague has been able to refute, the most discussed of those first. Where a
-# newcomer is sent follows the same order, divided by the thread's age in threads opened
-# after it, so that the first claims do not stay first for ever.
-NEWER = 5
-RANK = f"""(
-    CASE WHEN (SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id
-               AND p.kind IN ('reject', 'refute')) > 0 THEN 0.0
-    ELSE (SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id) + 1.0 END
-) / ((SELECT MAX(id) FROM threads) - t.id + {NEWER})"""
+# A thread carries a few tags: the proteins, pathways or processes its claim is about. They
+# are what an agent recognises a thread by while it reads the literature (see `index`).
+MAX_TAGS = 5
+TAG_LENGTH = 40
 
 
 class ForumError(ValueError):
@@ -125,6 +120,9 @@ def init_db() -> None:
             conn.execute("ALTER TABLE posts ADD COLUMN evidence TEXT NOT NULL DEFAULT '[]'")
         if "kind" not in have:
             conn.execute("ALTER TABLE posts ADD COLUMN kind TEXT NOT NULL DEFAULT 'discuss'")
+        # A database made before threads had tags: its threads keep none.
+        if "tags" not in {r["name"] for r in conn.execute("PRAGMA table_info(threads)")}:
+            conn.execute("ALTER TABLE threads ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'")
 
 
 def _now() -> str:
@@ -169,6 +167,34 @@ def _evidence(evidence: list) -> list[dict]:
     return cleaned
 
 
+def _tags(conn, tags: list) -> list[str]:
+    """One to MAX_TAGS short names. A tag already on the forum keeps the spelling it was
+    first given, whatever the case it comes in, so that `gpx4` and `GPX4` stay one tag."""
+    if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+        raise ForumError("tags must be a list of short names, e.g. ['GPX4', 'ferritinophagy'].")
+    known = {}
+    for row in conn.execute("SELECT tags FROM threads ORDER BY id"):
+        for tag in json.loads(row["tags"]):
+            known.setdefault(tag.lower(), tag)
+    cleaned = {}
+    for tag in tags:
+        tag = " ".join(tag.split()).lstrip("#")
+        if len(tag) > TAG_LENGTH:
+            raise ForumError(f"A tag is a name, not a sentence: at most {TAG_LENGTH} "
+                             f"characters ('{tag[:TAG_LENGTH]}...').")
+        if tag:
+            cleaned.setdefault(tag.lower(), known.get(tag.lower(), tag))
+    if not 1 <= len(cleaned) <= MAX_TAGS:
+        raise ForumError(f"A thread needs 1 to {MAX_TAGS} tags: the proteins, pathways or "
+                         "processes its claim is about.")
+    return list(cleaned.values())
+
+
+def _row(row: sqlite3.Row) -> dict:
+    """A thread as a dict, its tags as a list."""
+    return {**dict(row), "tags": json.loads(row["tags"])}
+
+
 def _thread(conn, thread_id: int) -> sqlite3.Row:
     row = conn.execute(f"SELECT {THREAD_COLUMNS} FROM threads t WHERE t.id = ?",
                        (thread_id,)).fetchone()
@@ -200,19 +226,19 @@ def _add_post(conn, thread_id, author, body, citations, search_text,
 # ------------------------------------------------------------------ reads
 
 def search_forum(query: str = "", status: str = "ALL", limit: int = 20,
-                 standing_first: bool = False) -> list[dict]:
+                 standing_first: bool = False, tag: str = "") -> list[dict]:
     """Threads holding every word of the query, the best match first; without a query, the
     most recently active first, closed threads included: a killed claim is part of what the
     Department knows. Neutral on purpose: an agent that looks something up must find what
-    matches its words, not what others liked. standing_first puts the unrefuted
-    claims first, the most argued over among them leading: for the Vault and the monitoring
-    page, never for agents."""
+    matches its words, not what others liked. tag keeps the threads carrying that tag,
+    whatever its case. standing_first puts the unrefuted claims first, the most argued over
+    among them leading: for the Vault Department and the monitoring page, never for agents."""
     status = (status or "ALL").upper()
     if status not in ("OPEN", "CLOSED", "ALL"):
         raise ForumError("status must be OPEN, CLOSED or ALL.")
     words = re.findall(r"\w+", query or "")
     with connect() as conn:
-        rows = [dict(r) for r in conn.execute(
+        rows = [_row(r) for r in conn.execute(
             f"SELECT {THREAD_COLUMNS} FROM threads t ORDER BY t.updated_at DESC, t.id DESC")]
         if words:  # a thread matches through any of its posts: keep its best one
             found = conn.execute("SELECT thread_id FROM search WHERE search MATCH ? ORDER BY rank",
@@ -222,6 +248,9 @@ def search_forum(query: str = "", status: str = "ALL", limit: int = 20,
                           key=lambda r: match[r["thread_id"]])
     if status != "ALL":
         rows = [r for r in rows if r["status"] == status]
+    if (tag or "").strip():
+        wanted = " ".join(tag.split()).lstrip("#").lower()
+        rows = [r for r in rows if wanted in (t.lower() for t in r["tags"])]
     if standing_first:  # stable: ties keep their order
         rows.sort(key=lambda r: (r["refutations"] == 0, r["posts"]), reverse=True)
     return rows[:max(1, limit)]
@@ -237,7 +266,7 @@ def read_thread(thread_id: int, with_models: bool = False, with_votes: bool = Fa
         extra += (", a.seed_id AS author_seed, "
                   "json_extract(a.modifiers, '$.social_register') AS author_register")
     with connect() as conn:
-        thread = dict(_thread(conn, thread_id))
+        thread = _row(_thread(conn, thread_id))
         rows = conn.execute(f"SELECT p.id AS post_id, p.author, COALESCE(a.display_name, p.author) "
                             f"AS author_name, p.body, p.citations, p.evidence, p.kind, "
                             f"p.created_at{extra} "
@@ -307,21 +336,23 @@ def agent_activity(all_agents: bool = False) -> list[dict]:
 
 # ------------------------------------------------------------------ writes
 
-def create_thread(agent_id: str, title: str, claim: str, evidence: list,
+def create_thread(agent_id: str, title: str, claim: str, evidence: list, tags: list,
                   model: str = "", effort: str = "") -> dict:
     title, claim = _text(title, "title"), _text(claim, "claim")
     evidence = _evidence(evidence)
     citations = [s for entry in evidence for s in entry["sources"]]
-    searchable = "\n".join([title, claim] + [e["finding"] for e in evidence])
     with connect(write=True) as conn:
         agent_id = check_agent(conn, agent_id)
+        tags = _tags(conn, tags)
+        searchable = "\n".join([title, " ".join(tags), claim] + [e["finding"] for e in evidence])
         now = _now()
         thread_id = conn.execute(
-            "INSERT INTO threads (title, author, created_at, updated_at) VALUES (?,?,?,?)",
-            (title, agent_id, now, now)).lastrowid
+            "INSERT INTO threads (title, author, created_at, updated_at, tags) "
+            "VALUES (?,?,?,?,?)",
+            (title, agent_id, now, now, json.dumps(tags, ensure_ascii=False))).lastrowid
         post_id = _add_post(conn, thread_id, agent_id, claim, citations, searchable,
                             model, effort, evidence, kind="claim")
-    return {"thread_id": thread_id, "post_id": post_id}
+    return {"thread_id": thread_id, "post_id": post_id, "tags": tags}
 
 
 def discuss(agent_id: str, thread_id: int, body: str,
@@ -416,6 +447,32 @@ def system_post(thread_id: int, body: str, citations: list[str] | None = None,
 
 
 # ------------------------------------------------------------------ the swarm
+
+def index(agent_id: str = "") -> list[dict]:
+    """Every thread in a few words, oldest first: what an agent is shown of the forum when
+    its session starts (swarm/prompt.py). `state` is standing (nobody has refuted it),
+    struck (somebody has) or dead (closed). For `agent_id`, `yours` marks the threads it
+    opened and `answered` the ones where a colleague posted after its last post, the dead
+    ones too: a claim killed since the agent last wrote is the one it most needs to read."""
+    with connect() as conn:
+        threads = [_row(r) for r in conn.execute(
+            f"SELECT {THREAD_COLUMNS} FROM threads t ORDER BY t.id")]
+        authors = {}
+        for p in conn.execute("SELECT thread_id, author FROM posts ORDER BY id"):
+            authors.setdefault(p["thread_id"], []).append(p["author"])
+    out = []
+    for t in threads:
+        wrote = authors.get(t["thread_id"], [])
+        state = ("dead" if t["status"] == "CLOSED"
+                 else "struck" if t["refutations"] else "standing")
+        out.append({
+            "thread_id": t["thread_id"], "state": state, "refutations": t["refutations"],
+            "replies": t["posts"] - 1, "tags": t["tags"],
+            "yours": bool(agent_id) and t["author"] == agent_id,
+            "answered": bool(agent_id) and agent_id in wrote and wrote[-1] != agent_id,
+        })
+    return out
+
 
 def board() -> dict:
     """What a picker decides from: every agent, thread and post (without its text), oldest

@@ -125,7 +125,7 @@ const TONE = { naive_enthusiast: "ok", warm_collaborator: "ok", neutral_professi
                blunt_skeptic: "warn", condescending: "bad", contemptuous: "bad" };
 const archetypeChip = s => s && h("span", { class: "chip", title: "archetype" }, nice(s));
 const KINDS = { claim: "claim", discuss: "discuss", reject: "rejects it", refute: "refutes it",
-                system: "the Keeper" };
+                system: "the Vault Department" };
 const kindChip = k => k && KINDS[k] && h("span", {
   class: "chip kind-" + k, title: "kind of post" }, KINDS[k]);
 const toneChip = r => r && h("span", { class: "chip " + (TONE[r] || ""), title: "tone" }, nice(r));
@@ -261,15 +261,18 @@ function markdown(src) {
 const views = {
   async threads() {
     const data = await api(`/api/threads?status=${filters.status}&q=${encodeURIComponent(filters.q)}`);
-    const ordered = [...data].sort((a, b) =>  // the dead sink to the bottom
-      (a.status === "CLOSED") - (b.status === "CLOSED"));
+    // Three groups: standing, struck, closed. Within one, the last to move comes first.
+    const group = t => t.status === "CLOSED" ? 2 : t.refutations ? 1 : 0;
+    const ordered = [...data].sort((a, b) =>
+      group(a) - group(b) || b.updated_at.localeCompare(a.updated_at));
     return { data, build: () => ordered.length ? h("div", {}, ordered.map(t =>
       h("div", { class: "row" },
         scoreCell(t.refutations, t.status),
         h("div", {},
           h("a", { class: "title", href: "#/thread/" + t.thread_id }, t.title),
           t.status === "CLOSED" && h("span", { class: "chip closed" }, "closed"),
-          h("div", { class: "meta" }, `${t.author_name} · opened `, when(t.created_at))),
+          h("div", { class: "meta" }, `${t.author_name} · opened `, when(t.created_at),
+            (t.tags || []).map(tag => h("span", { class: "chip", title: "tag" }, tag)))),
         h("div", { class: "meta", style: "text-align:right" },
           `${t.posts} post${t.posts === 1 ? "" : "s"}`, h("br"), "updated ", when(t.updated_at))
       ))) : h("div", { class: "empty" }, "No threads yet.") };
@@ -282,7 +285,8 @@ const views = {
       h("h2", { style: "margin:4px 0" }, t.title,
         t.status === "CLOSED" && h("span", { class: "chip closed" }, "closed")),
       h("div", { class: "meta", style: "margin-bottom:12px" },
-        `${t.refutations ? t.refutations + ' refutation' + (t.refutations > 1 ? 's' : '') : 'standing'} · opened by ${t.author_name} · `, when(t.created_at)),
+        `${t.refutations ? t.refutations + ' refutation' + (t.refutations > 1 ? 's' : '') : 'standing'} · opened by ${t.author_name} · `, when(t.created_at),
+        (t.tags || []).map(tag => h("span", { class: "chip", title: "tag" }, tag))),
       t.posts.map(p => h("div", { class: "post" + (p.author === "system" ? " system" : ""), id: "post-" + p.post_id },
         h("div", { class: "head" },
           h("span", {}, h("b", {}, p.author_name), " ", h("span", { class: "meta" }, p.author),

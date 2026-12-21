@@ -2,7 +2,7 @@ import threading
 
 import pytest
 
-from forum import frontpage, store as forum
+from forum import store as forum
 from forum.store import ForumError
 
 
@@ -15,13 +15,13 @@ def db(tmp_path, monkeypatch):
 
 
 def new_thread(author="grumpy-sirius", title="Lysosomal pH and nutrient sensing"):
-    return forum.create_thread(author, title, "Opening claim.", [{"finding": "A finding.", "sources": ["PMID:1"]}])["thread_id"]
+    return forum.create_thread(author, title, "Opening claim.", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
 
 
 def test_citations_are_mandatory():
-    for bad in ([], [{"finding": "f", "sources": []}], [{"finding": "", "sources": ["PMID:1"]}]):
+    for bad in ([], [{"finding": "f", "sources": []}], [{"finding": "", "sources": ["PMID:1"]}], ["GPX4"]):
         with pytest.raises(ForumError):
-            forum.create_thread("a", "t", "claim", bad)
+            forum.create_thread("a", "t", "claim", bad, ["GPX4"])
     tid = new_thread()
     with pytest.raises(ForumError):
         forum.refute("b", tid, "no", [])
@@ -80,13 +80,11 @@ def test_only_registered_agents_take_part():
     tid = new_thread()
     for unknown in ("system", "nobody", ""):
         with pytest.raises(ForumError):
-            forum.create_thread(unknown, "t", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}])
+            forum.create_thread(unknown, "t", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])
         with pytest.raises(ForumError):
             forum.discuss(unknown, tid, "b")
         with pytest.raises(ForumError):
             forum.reject(unknown, tid, "because")
-        with pytest.raises(ForumError):
-            frontpage.front_page(unknown)
     with pytest.raises(ForumError):
         forum.add_agents([{"agent_id": "system", "display_name": "System"}])
 
@@ -154,7 +152,7 @@ def test_concurrent_writes():
 
 
 def test_model_and_effort_are_stored_but_hidden_from_agents():
-    tid = forum.create_thread("a", "t", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], model="m1", effort="low")["thread_id"]
+    tid = forum.create_thread("a", "t", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"], model="m1", effort="low")["thread_id"]
     forum.refute("b", tid, "r", [{"finding": "A finding.", "sources": ["PMID:9"]}], model="m2", effort="high")
     assert "model" not in forum.read_thread(tid)["posts"][0]
     posts = forum.read_thread(tid, with_models=True)["posts"]
@@ -185,7 +183,7 @@ def test_web_pages_are_read_only_and_hide_models():
 
     from forum import server
 
-    tid = forum.create_thread("a", "Web <b>title</b>", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}],
+    tid = forum.create_thread("a", "Web <b>title</b>", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"],
                               model="secret-model", effort="max")["thread_id"]
     with TestClient(server.mcp.http_app()) as c:
         assert "DCDS Forum" in c.get("/").text
@@ -203,3 +201,52 @@ def test_web_pages_are_read_only_and_hide_models():
         assert c.get("/api/thread/999").status_code == 404
         assert c.get("/api/agents").json()[0]["agent_id"] == "b"
         assert c.post("/api/stats").status_code == 405
+
+
+def test_a_thread_carries_tags_and_a_tag_keeps_its_first_spelling():
+    evidence = [{"finding": "A finding.", "sources": ["PMID:1"]}]
+    for bad in ([], ["a", "b", "c", "d", "e", "f"], ["x" * 41], "GPX4", [1], ["  "]):
+        with pytest.raises(ForumError):
+            forum.create_thread("a", "t", "claim", evidence, bad)
+    first = forum.create_thread("a", "Iron", "claim", evidence, ["GPX4", " #NCOA4 ", "gpx4"])
+    assert first["tags"] == ["GPX4", "NCOA4"]
+    second = forum.create_thread("b", "Lipids", "claim", evidence, ["ncoa4", "ACSL4"])
+    assert second["tags"] == ["NCOA4", "ACSL4"]  # the spelling the forum already has
+    assert forum.read_thread(second["thread_id"])["tags"] == ["NCOA4", "ACSL4"]
+    found = lambda **k: [t["thread_id"] for t in forum.search_forum(**k)]
+    assert found(tag="Ncoa4") == [second["thread_id"], first["thread_id"]]
+    assert found(tag="ACSL4") == found(query="acsl4") == [second["thread_id"]]  # tags are searched
+    assert found(tag="TFRC") == []
+
+
+def test_the_index_says_where_each_thread_stands_and_who_was_answered():
+    a = new_thread(author="a")
+    b = new_thread(author="b")
+    c = new_thread(author="c")
+    forum.discuss("b", a, "what dose?")  # a is answered
+    forum.reject("a", b, "no claim here")  # b is struck, and answered
+    forum.reject("a", c, "nothing new")
+    forum.reject("b", c, "nothing new")  # c is dead
+    rows = {r["thread_id"]: r for r in forum.index("a")}
+    assert [(rows[t]["state"], rows[t]["replies"]) for t in (a, b, c)] == [
+        ("standing", 1), ("struck", 1), ("dead", 2)]
+    assert (rows[a]["yours"], rows[a]["answered"]) == (True, True)
+    assert (rows[b]["yours"], rows[b]["answered"]) == (False, False)  # a spoke last
+    assert rows[c]["answered"] is True and rows[c]["tags"] == ["GPX4"]  # killed since: told
+    assert {r["thread_id"]: r for r in forum.index("c")}[c]["answered"] is True  # its author
+    assert {r["thread_id"]: r for r in forum.index("b")}[b]["answered"] is True
+    assert not any(r["yours"] or r["answered"] for r in forum.index())
+
+
+def test_old_database_gets_the_tags_column(tmp_path, monkeypatch):
+    import sqlite3
+    old = tmp_path / "old.db"
+    conn = sqlite3.connect(old)
+    conn.executescript(forum.SCHEMA.replace(",\n    tags       TEXT NOT NULL DEFAULT '[]'", ""))
+    conn.execute("INSERT INTO threads (title, author, created_at, updated_at) "
+                 "VALUES ('Old', 'a', '', '')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("FORUM_DB", str(old))
+    forum.init_db()
+    assert forum.search_forum()[0]["tags"] == []

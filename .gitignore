@@ -5,4 +5,4 @@ __pycache__/
 *.db-wal
 *.db-shm
 campaigns/*/runs/
-forum/roster/roster.csv
+forum/roster/*/roster.csv

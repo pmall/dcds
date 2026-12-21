@@ -131,25 +131,20 @@ def test_weighted_is_even_on_an_empty_forum():
     assert set(counts) == {"ann", "bob", "cy", "dee"} and min(counts.values()) > 800
 
 
-def test_weighted_brings_back_the_agent_that_was_answered():
-    t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}])["thread_id"]
-    u = store.create_thread("bob", "Another", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}])["thread_id"]
-    store.discuss("cy", t, "a challenge")  # ann is answered, bob is not
+def test_weighted_brings_back_who_took_part_and_not_who_was_answered():
+    t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
+    store.create_thread("bob", "Another", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])
+    store.discuss("cy", t, "a challenge")  # ann is answered, bob is not: it changes nothing
     scores = weighted.weights(board())
-    assert scores["ann"]["conversation"] == 2 and scores["bob"]["conversation"] == 1
-    assert scores["ann"]["activity"] == 2 and scores["dee"]["activity"] == 1
-    ann = scores["ann"]  # the weight is the product of the factors, conversation included
+    assert scores["ann"]["activity"] == scores["bob"]["activity"] == 2
+    assert scores["dee"]["activity"] == 1 and "conversation" not in scores["ann"]
+    ann = scores["ann"]  # the weight is the product of the factors
     assert ann["weight"] == pytest.approx(
-        ann["activity"] * ann["tone"] * ann["archetype"] * ann["conversation"] * ann["rest"])
-    for _ in range(weighted.MAX_TURNS - 1):  # ann has had her turns in that thread
-        store.discuss("ann", t, "a defence")
-        store.discuss("cy", t, "again")
-    assert weighted.weights(board())["ann"]["conversation"] == 1
-    assert u
+        ann["activity"] * ann["tone"] * ann["archetype"] * ann["rest"])
 
 
 def test_weighted_keeps_tones_and_archetypes_mixed():
-    t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}])["thread_id"]  # builder, warm
+    t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]  # builder, warm
     scores = weighted.weights(board())
     # bob shares ann's archetype, cy her tone, dee neither
     assert scores["cy"]["tone"] < 1 < scores["dee"]["tone"] == scores["bob"]["tone"]
@@ -199,7 +194,7 @@ class FakeHarness(Harness):
     def outcome(self, events, s):
         result = next(e for e in events if e.get("type") == "result")
         return {"ok": True, "turns": result["num_turns"], "cost_usd": 0.0,
-                "tool_calls": {"forum__front_page": 1}, "error": None}
+                "tool_calls": {"forum__search_forum": 1}, "error": None}
 
 
 def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
@@ -207,7 +202,7 @@ def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     template = tmp_path / "template.md"
     template.write_text("You are {{agent_name}}. {{personality}}\n{{campaign_question}}\n",
                         encoding="utf-8")
-    t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}])["thread_id"]
+    t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
     store.discuss("bob", t, "a challenge")
     cfg = {"picker": "weighted", "harness": "fake", "model": "m", "effort": "", "slogan": "",
            "question": "Find something new.", "template": template, "vault_description": template,
@@ -218,6 +213,7 @@ def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     assert summary["ok"] and summary["agent_id"] == "ann" and summary["pick"]["picker"] == "asked for"
     prompt = (tmp_path / "001-ann.prompt.md").read_text()
     assert "You are Ann. Curious." in prompt and "Find something new." in prompt
+    assert "The Board" not in prompt  # this template has no place for it
     picked = job.run_job(cfg, tmp_path, room, 2)
     assert picked["ok"] and picked["pick"]["picker"] == "weighted"
     assert room.running() == []
@@ -346,3 +342,41 @@ def test_vibe_gives_the_session_its_servers_and_reads_its_export(tmp_path):
     (export / "export.json").write_text(json.dumps(
         {"outcome": "usage_error", "error": {"message": "Unknown model: m"}}))
     assert harness.outcome(iter([]), s)["error"] == "Unknown model: m"
+
+
+# ------------------------------------------------------------------ prompt and roster
+
+def test_the_prompt_lists_the_board_unless_the_campaign_turns_it_off(tmp_path):
+    from swarm.prompt import render
+    template = tmp_path / "template.md"
+    template.write_text("You are {{agent_name}}.\n\n{{board}}\n", encoding="utf-8")
+    cfg = {"question": "q", "slogan": "", "template": template, "vault_description": template}
+    ann = next(a for a in store.list_agents() if a["agent_id"] == "ann")
+    assert "The forum is empty" in render(cfg, ann)
+    evidence = [{"finding": "A finding.", "sources": ["PMID:1"]}]
+    t = store.create_thread("ann", "A claim", "claim", evidence, ["GPX4", "NCOA4"])["thread_id"]
+    u = store.create_thread("bob", "Another", "claim", evidence, ["HBx"])["thread_id"]
+    store.discuss("bob", t, "a challenge")
+    store.reject("cy", u, "no claim here")
+    lines = render(cfg, ann).splitlines()
+    assert f"#{t} · standing · 1 reply · GPX4, NCOA4 · yours · answered since your last post" in lines
+    assert f"#{u} · 1 strike · 1 reply · HBx" in lines
+    assert render({**cfg, "board_index": False}, ann) == "You are Ann.\n"
+
+
+def test_a_campaign_gets_its_roster_and_a_forum_keeps_the_one_it_has(tmp_path, monkeypatch):
+    from swarm import cli
+    campaign = tmp_path / "campaign"
+    campaign.mkdir()
+    (campaign / "campaign.toml").write_text('question = "q"\nroster = "reviewers"\n')
+    cfg = cli.load_campaign(campaign)  # a new forum: it gets the campaign's roster
+    agents = cli.roster(cfg)
+    postures = Counter(a["modifiers"]["discussion_posture"] for a in agents)
+    assert len(agents) == 162 and postures["critique_first"] / len(agents) > 0.5
+    assert len(cli.roster(cfg)) == 162  # the second time, nothing to register
+    (campaign / "campaign.toml").write_text('question = "q"\n')  # classic, on the same forum
+    with pytest.raises(SystemExit):
+        cli.roster(cli.load_campaign(campaign))
+    (campaign / "campaign.toml").write_text('question = "q"\nroster = "nobody"\n')
+    with pytest.raises(SystemExit):
+        cli.roster(cli.load_campaign(campaign))
