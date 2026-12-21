@@ -358,10 +358,29 @@ def test_the_prompt_lists_the_board_unless_the_campaign_turns_it_off(tmp_path):
     u = store.create_thread("bob", "Another", "claim", evidence, ["HBx"])["thread_id"]
     store.discuss("bob", t, "a challenge")
     store.reject("cy", u, "no claim here")
-    lines = render(cfg, ann).splitlines()
-    assert f"#{t} · standing · 1 reply · GPX4, NCOA4 · yours · answered since your last post" in lines
-    assert f"#{u} · 1 strike · 1 reply · HBx" in lines
+    out = render(cfg, ann)
+    # the tags, the crowded ground first, each with the threads still standing under it
+    assert "GPX4 1 (1 standing) · HBx 1 · NCOA4 1 (1 standing)" in out
+    # and the agent's own threads, with what became of them
+    assert f"Your own threads:\n#{t} · standing · 1 reply · answered since your last post" in out
+    assert f"#{u}" not in out  # bob's thread is not ann's
     assert render({**cfg, "board_index": False}, ann) == "You are Ann.\n"
+
+
+def test_the_board_counts_a_tag_over_its_threads_and_only_the_standing_ones(tmp_path):
+    from swarm.prompt import render
+    template = tmp_path / "template.md"
+    template.write_text("{{board}}\n", encoding="utf-8")
+    cfg = {"question": "q", "slogan": "", "template": template, "vault_description": template}
+    evidence = [{"finding": "A finding.", "sources": ["PMID:1"]}]
+    dee = next(a for a in store.list_agents() if a["agent_id"] == "dee")
+    for author, tags in (("ann", ["GPX4", "NCOA4"]), ("bob", ["GPX4"]), ("cy", ["GPX4"])):
+        store.create_thread(author, "A claim", "claim", evidence, tags)
+    store.reject("dee", 2, "no claim here")
+    store.reject("ann", 2, "nothing new")  # thread 2 is dead, thread 3 still stands
+    out = render(cfg, dee)
+    assert "GPX4 3 (2 standing) · NCOA4 1 (1 standing)" in out
+    assert "Your own threads" not in out  # dee has opened none
 
 
 def test_a_campaign_gets_its_roster_and_a_forum_keeps_the_one_it_has(tmp_path, monkeypatch):

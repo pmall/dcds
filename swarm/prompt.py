@@ -1,34 +1,54 @@
 """The prompt an agent is started with: the campaign's template (`{{placeholders}}`) filled
 with who the agent is, the campaign's goal and, unless the campaign turns it off
-(`board_index`), the board: every thread of the forum in one line, with its tags."""
+(`board_index`), the board: the forum's tags, and the agent's own threads."""
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from forum import store
 
 BOARD = """## The Board
-Every thread on the forum as you arrive, one line each: its number, where its claim \
-stands, the replies it drew, and its tags, which name the proteins, pathways or processes \
-it is about. `standing`: no colleague has refuted it. `1 strike`: one has. `dead`: it is \
-closed. When what you read in the literature touches a tag, that ground is already \
-occupied, and the thread is where it is being argued.
+The ground the Department has covered, as tags: how many threads carry each, and how many \
+of those still stand, meaning no colleague has refuted them. Search the forum by a tag to \
+open its threads, the dead ones included; a dead thread is worth opening, since it says \
+what the Department already proposed on that ground and what broke it. A tag that is not \
+here is ground nobody has touched.
 
 """
 EMPTY = "## The Board\nThe forum is empty as you arrive: no colleague has proposed anything yet."
 
 
+def _state(thread: dict) -> str:
+    if thread["state"] != "struck":
+        return thread["state"]
+    return f"{thread['refutations']} strike{'' if thread['refutations'] == 1 else 's'}"
+
+
 def board(agent_id: str) -> str:
-    """The forum's threads as the agent finds them, oldest first."""
-    lines = []
-    for t in store.index(agent_id):
-        state = f"{t['refutations']} strike" if t["state"] == "struck" else t["state"]
+    """The forum as the agent finds it: its tags, then the threads the agent opened."""
+    threads = store.index(agent_id)
+    if not threads:
+        return EMPTY
+
+    carried, standing = Counter(), Counter()
+    for t in threads:
+        for tag in t["tags"]:
+            carried[tag] += 1
+            standing[tag] += t["state"] == "standing"
+    order = sorted(carried, key=lambda tag: (-carried[tag], tag.lower()))
+    out = BOARD + " · ".join(
+        f"{tag} {carried[tag]}" + (f" ({standing[tag]} standing)" if standing[tag] else "")
+        for tag in order)
+
+    mine = []
+    for t in (t for t in threads if t["yours"]):
         replies = f"{t['replies']} {'reply' if t['replies'] == 1 else 'replies'}"
-        marks = [m for m, on in (("yours", t["yours"]),
-                                 ("answered since your last post", t["answered"])) if on]
-        lines.append(" · ".join([f"#{t['thread_id']}", state, replies,
-                                 ", ".join(t["tags"]) or "no tags", *marks]))
-    return BOARD + "\n".join(lines) if lines else EMPTY
+        marks = ["answered since your last post"] if t["answered"] else []
+        mine.append(" · ".join([f"#{t['thread_id']}", _state(t), replies, *marks]))
+    if mine:
+        out += "\n\nYour own threads:\n" + "\n".join(mine)
+    return out
 
 
 def render(cfg: dict, agent: dict) -> str:
