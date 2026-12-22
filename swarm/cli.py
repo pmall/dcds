@@ -46,7 +46,6 @@ DEFAULTS = {
     "harness": "claude",      # the program a session runs in (swarm/harnesses)
     "model": "claude-sonnet-5-5",
     "effort": None,           # None: the harness's default
-    "vault_description": str(ROOT / "vaults" / "bpgraph.md"),
     "template": str(ROOT / "swarm" / "prompt_template.md"),
     "forum_url": "http://127.0.0.1:8000/mcp",
     "mcp_servers": {},        # what agents get besides the forum (see mcp_servers below)
@@ -60,7 +59,7 @@ def load_campaign(directory: Path) -> dict:
         cfg = {**DEFAULTS, **tomllib.load(f)}
     if not str(cfg.get("question", "")).strip():
         sys.exit("campaign.toml needs a 'question'.")
-    for key in ("vault_description", "template", "forum_db"):
+    for key in ("template", "forum_db"):
         cfg[key] = (directory / Path(cfg[key]).expanduser()).resolve()
     cfg["dir"] = directory
     os.environ["FORUM_DB"] = str(cfg["forum_db"])

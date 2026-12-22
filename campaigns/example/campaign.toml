@@ -28,7 +28,6 @@ effort = "medium"              # claude: low, medium, high, xhigh, max; opencode
                                # variant; antigravity and vibe: "" for the model's own
 
 # Paths are relative to this folder. Uncomment to override.
-# vault_description = "../../vaults/bpgraph.md"
 # template = "../../swarm/prompt_template.md"
 # forum_url = "http://127.0.0.1:8000/mcp"
 

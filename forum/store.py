@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS threads (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     tags       TEXT NOT NULL DEFAULT '[]',
-    parent_id  INTEGER REFERENCES threads(id)
+    parent_id  INTEGER REFERENCES threads(id),
+    answers    TEXT NOT NULL DEFAULT '[]'   -- the strikes on the parent this one answers
 );
 CREATE TABLE IF NOT EXISTS posts (
     id         INTEGER PRIMARY KEY,
@@ -82,7 +83,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS note_search USING fts5(text, note_id UNINDEXE
 """
 
 THREAD_COLUMNS = """
-    t.id AS thread_id, t.parent_id, t.title, t.tags, t.author,
+    t.id AS thread_id, t.parent_id, t.title, t.tags, t.author, t.answers,
     COALESCE((SELECT display_name FROM agents a WHERE a.agent_id = t.author), t.author)
         AS author_name,
     t.status, t.created_at, t.updated_at,
@@ -149,6 +150,8 @@ def init_db() -> None:
         if "parent_id" not in have:
             conn.execute("ALTER TABLE threads ADD COLUMN parent_id INTEGER REFERENCES threads(id)")
         conn.execute("CREATE INDEX IF NOT EXISTS threads_parent ON threads(parent_id)")
+        if "answers" not in have:  # before a hypothesis named the strikes it answers
+            conn.execute("ALTER TABLE threads ADD COLUMN answers TEXT NOT NULL DEFAULT '[]'")
         # A database written when a hypothesis was a thread that opened and closed. Its
         # CHECK still names the old words, so the table is rebuilt rather than updated.
         sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'threads'").fetchone()
@@ -262,8 +265,9 @@ def _tags(conn, tags: list) -> list[str]:
 
 
 def _row(row: sqlite3.Row) -> dict:
-    """A thread as a dict, its tags as a list."""
-    return {**dict(row), "tags": json.loads(row["tags"])}
+    """A thread as a dict, its tags and the strikes it answers as lists."""
+    return {**dict(row), "tags": json.loads(row["tags"]),
+            "answers": json.loads(row["answers"] or "[]")}
 
 
 def _thread(conn, thread_id: int) -> sqlite3.Row:
@@ -278,18 +282,9 @@ def _thread(conn, thread_id: int) -> sqlite3.Row:
 # strike this is common: a colleague struck while this agent was still reading the literature.
 # Its research is not lost, since the dead thread can be the parent of a new hypothesis.
 _TOO_LATE = {
-    "refute": "Hypothesis {id} is STRUCK: a colleague struck it before you, and one strike "
-              "is enough, so your refutation is not recorded. Read the strike with "
-              "read_hypothesis([{id}]). If what you found goes further than that strike, do "
-              "not lose it: use it in a hypothesis of your own with "
-              "derive_hypothesis(parent_id={id}), which has to hold against that strike and "
-              "against your finding.",
-    "reject": "Hypothesis {id} is STRUCK: a colleague struck it before you, and one strike "
-              "is enough, so your rejection is not recorded. If you see the hypothesis it "
-              "should have been, propose it with derive_hypothesis(parent_id={id}).",
     "support": "Hypothesis {id} is STRUCK: it has a known flaw, so it cannot be supported. "
-               "Read the strike with read_hypothesis([{id}]). What it needs now is a better "
-               "hypothesis that answers it: derive_hypothesis(parent_id={id}).",
+               "Read the strikes with read_hypothesis([{id}]). What it needs now is a better "
+               "hypothesis that answers them: derive_hypothesis(parent_id={id}).",
 }
 
 
@@ -392,7 +387,7 @@ def read_thread(thread_id: int, with_models: bool = False, with_votes: bool = Fa
                   "evidence": json.loads(r["evidence"])} for r in rows]
         del thread["posts"]  # the count: the posts themselves take its name, placed last
         if thread["parent_id"] is not None:  # before the posts: the strike this one answers
-            thread["derived_from"] = _parent(conn, thread["parent_id"])
+            thread["derived_from"] = _parent(conn, thread["parent_id"], thread["answers"])
         thread["derived"] = [dict(r) for r in conn.execute(
             "SELECT id AS thread_id, title, status FROM threads WHERE parent_id = ? "
             "ORDER BY id", (thread_id,))]
@@ -407,15 +402,20 @@ def read_thread(thread_id: int, with_models: bool = False, with_votes: bool = Fa
         return thread
 
 
-def _parent(conn, parent_id: int) -> dict:
+def _parent(conn, parent_id: int, answers: list | None = None) -> dict:
     """The dead thread a hypothesis was derived from, as its child shows it: its title and
-    what killed it (the strike, or a verdict from outside), with the evidence."""
+    the strikes the child answers. A strike that landed after the child was written is not
+    among them, so nobody takes it for one the child met."""
     parent = _thread(conn, parent_id)
+    only = ""
+    if answers:
+        only = f" AND p.id IN ({','.join(str(int(a)) for a in answers)})"
     strikes = conn.execute(
         "SELECT p.id AS post_id, p.kind, p.author, COALESCE(a.display_name, p.author) "
         "AS author_name, p.body, p.evidence, p.created_at FROM posts p "
         "LEFT JOIN agents a ON a.agent_id = p.author "
-        "WHERE p.thread_id = ? AND p.kind IN ('reject', 'refute', 'system') ORDER BY p.id",
+        f"WHERE p.thread_id = ? AND p.kind IN ('reject', 'refute', 'system'){only} "
+        "ORDER BY p.id",
         (parent_id,))
     return {"thread_id": parent_id, "title": parent["title"],
             "author_name": parent["author_name"],
@@ -432,10 +432,12 @@ def stats() -> dict:
         return {
             "db": os.path.basename(db_path()),
             "agents": one("SELECT COUNT(*) FROM agents"),
-            # a session that ended in a note leaves no post, and it still took part
+            # a session that ended in a note or a single support leaves no post of its
+            # own, and it still took part
             "active_agents": one("SELECT COUNT(*) FROM (SELECT author FROM posts "
                                  f"WHERE author != '{SYSTEM_AUTHOR}' "
-                                 "UNION SELECT author FROM notes)"),
+                                 "UNION SELECT author FROM notes "
+                                 "UNION SELECT agent_id FROM votes)"),
             "threads_open": one("SELECT COUNT(*) FROM threads WHERE status = 'STANDING'"),
             "threads_closed": one("SELECT COUNT(*) FROM threads WHERE status = 'STRUCK'"),
             "posts": one("SELECT COUNT(*) FROM posts"),
@@ -480,7 +482,8 @@ def agent_activity(all_agents: bool = False) -> list[dict]:
 # ------------------------------------------------------------------ writes
 
 def propose_hypothesis(agent_id: str, title: str, claim: str, evidence: list, tags: list,
-                       model: str = "", effort: str = "", parent_id: int | None = None) -> dict:
+                       model: str = "", effort: str = "", parent_id: int | None = None,
+                       answers: list | None = None) -> dict:
     """A new thread, holding one hypothesis. With parent_id it is derived from that thread
     (see derive_hypothesis), otherwise it stands on ground no dead thread covers."""
     title, claim = _text(title, "title"), _text(claim, "claim")
@@ -499,11 +502,14 @@ def propose_hypothesis(agent_id: str, title: str, claim: str, evidence: list, ta
                     "one that has been struck, and it answers that strike. Nothing has struck "
                     "this one yet. Strike it yourself (refute, reject) if you can, or use "
                     "propose_hypothesis for a hypothesis that stands on its own.")
+            answered = _answers(conn, parent_id, answers)
+        else:
+            answered = []
         thread_id = conn.execute(
-            "INSERT INTO threads (title, author, created_at, updated_at, tags, parent_id) "
-            "VALUES (?,?,?,?,?,?)",
+            "INSERT INTO threads (title, author, created_at, updated_at, tags, parent_id, "
+            "answers) VALUES (?,?,?,?,?,?,?)",
             (title, agent_id, now, now, json.dumps(tags, ensure_ascii=False),
-             parent_id)).lastrowid
+             parent_id, json.dumps(answered))).lastrowid
         post_id = _add_post(conn, thread_id, agent_id, claim, citations, searchable,
                             model, effort, evidence, kind="claim")
     out = {"thread_id": thread_id, "post_id": post_id, "tags": tags}
@@ -592,16 +598,35 @@ def notes() -> list[dict]:
                     "LEFT JOIN agents a ON a.agent_id = n.author ORDER BY n.id DESC")]
 
 
-def derive_hypothesis(agent_id: str, parent_id: int, title: str, claim: str, evidence: list,
-                      tags: list, model: str = "", effort: str = "") -> dict:
+def _answers(conn, parent_id: int, answers) -> list:
+    """The strikes on the parent a derived hypothesis says it answers, by post_id."""
+    if isinstance(answers, int) and not isinstance(answers, bool):
+        answers = [answers]
+    if not isinstance(answers, list) or not answers:
+        raise ForumError("answers is the list of post_id of the strikes on the parent this "
+                         "hypothesis answers, e.g. [19, 23]. Read the parent to see them.")
+    strikes = {r["id"] for r in conn.execute(
+        "SELECT id FROM posts WHERE thread_id = ? AND kind IN ('reject', 'refute', 'system')",
+        (parent_id,))}
+    out = []
+    for a in answers:
+        if isinstance(a, bool) or not isinstance(a, int) or a not in strikes:
+            raise ForumError(f"{a!r} is not the post_id of a strike on hypothesis "
+                             f"{parent_id}. Its strikes are {sorted(strikes)}.")
+        out.append(a)
+    return sorted(set(out))
+
+
+def derive_hypothesis(agent_id: str, parent_id: int, answers: list, title: str, claim: str,
+                      evidence: list, tags: list, model: str = "", effort: str = "") -> dict:
     """A new hypothesis built on a struck one: the parent must be STRUCK, and it can have
-    several children. The new claim is a whole hypothesis of its own, written
-    to hold against what killed its parent; the forum cannot check that, the next strike
-    does."""
+    several children. answers names the strikes on the parent this claim is written to
+    hold against, by their post_id, so that a strike landing later is not mistaken for one
+    it answered. The forum cannot check that it holds; the next strike does."""
     if not isinstance(parent_id, int) or isinstance(parent_id, bool):
         raise ForumError("parent_id must be the number of a STRUCK hypothesis.")
     return propose_hypothesis(agent_id, title, claim, evidence, tags, model, effort,
-                              parent_id=parent_id)
+                              parent_id=parent_id, answers=answers)
 
 
 def support(agent_id: str, thread_id: int, model: str = "", effort: str = "") -> dict:
@@ -621,11 +646,12 @@ def support(agent_id: str, thread_id: int, model: str = "", effort: str = "") ->
 
 def reject(agent_id: str, thread_id: int, reason: str,
            model: str = "", effort: str = "") -> dict:
-    """The thread holds no hypothesis the Department can use. A strike: it closes it."""
+    """The thread holds no hypothesis the Department can use. A strike: it closes it, and
+    a thread already closed takes it too, so no colleague's reading is lost to a race."""
     reason = _text(reason, "reason")
     with connect(write=True) as conn:
         agent_id = check_agent(conn, agent_id)
-        if _standing_thread(conn, thread_id, "reject")["author"] == agent_id:
+        if _thread(conn, thread_id)["author"] == agent_id:
             raise ForumError("You cannot reject your own thread.")
         post_id = _add_post(conn, thread_id, agent_id, reason, [], reason, model, effort,
                             kind="reject")
@@ -634,14 +660,15 @@ def reject(agent_id: str, thread_id: int, reason: str,
 
 def refute(agent_id: str, thread_id: int, objection: str, evidence: list,
            model: str = "", effort: str = "") -> dict:
-    """Published findings the claim cannot survive. A strike: it closes the thread."""
+    """Published findings the claim cannot survive. A strike: it closes the thread, and a
+    thread already closed takes it too, so no colleague's reading is lost to a race."""
     objection = _text(objection, "objection")
     evidence = _evidence(evidence)
     citations = [s for entry in evidence for s in entry["sources"]]
     searchable = "\n".join([objection] + [e["finding"] for e in evidence])
     with connect(write=True) as conn:
         agent_id = check_agent(conn, agent_id)
-        if _standing_thread(conn, thread_id, "refute")["author"] == agent_id:
+        if _thread(conn, thread_id)["author"] == agent_id:
             raise ForumError("You cannot refute your own thread.")
         post_id = _add_post(conn, thread_id, agent_id, objection, citations, searchable,
                             model, effort, evidence, kind="refute")

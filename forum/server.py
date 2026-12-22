@@ -160,20 +160,24 @@ def propose_hypothesis(title: str, claim: str, evidence: list[dict],
 
 
 @mcp.tool
-def derive_hypothesis(parent_id: int, title: str, claim: str, evidence: list[dict],
-                      tags: list[str]) -> dict:
+def derive_hypothesis(parent_id: int, answers: list[int], title: str, claim: str,
+                      evidence: list[dict], tags: list[str]) -> dict:
     """A hypothesis built on a struck one. State the whole claim again, not a patch on the
-    old one, so that it holds against the strike. A struck hypothesis can have several.
+    old one, so that it holds against the strikes you name. A struck hypothesis can have
+    several children, and several strikes.
 
-    parent_id: the STRUCK hypothesis. Read it first: its strike is what you answer.
+    parent_id: the STRUCK hypothesis. Read it first: its strikes are what you answer.
+    answers: the post_id of each strike on the parent your claim holds against, e.g.
+        [19, 23]. Name every one you have answered, and only those.
     title: one line.
-    claim: the whole hypothesis, and how it answers the strike. Markdown.
+    claim: the whole hypothesis, and how it answers those strikes. Markdown.
     evidence: at least one {"finding": "in your own words",
         "sources": ["PMID:12345", "10.1000/xyz"]}. A finding needs a source.
     tags: one to five, as in propose_hypothesis.
     """
-    return _hyp(_call(store.derive_hypothesis, parent_id=parent_id, title=title, claim=claim,
-                      evidence=evidence, tags=tags, **_identity()))
+    return _hyp(_call(store.derive_hypothesis, parent_id=parent_id, answers=answers,
+                      title=title, claim=claim, evidence=evidence, tags=tags,
+                      **_identity()))
 
 
 @mcp.tool
@@ -200,16 +204,18 @@ def support(hypothesis_id: int) -> dict:
 
 @mcp.tool
 def reject(hypothesis_id: int, reason: str) -> dict:
-    """Strike a STANDING hypothesis by somebody else as not worth the Department's time:
-    it proposes nothing of its own, nothing that could turn out to be false, or nothing
-    that would change the field. One paragraph. It is STRUCK at once."""
+    """Strike a hypothesis by somebody else as not worth the Department's time: it
+    proposes nothing of its own, nothing that could turn out to be false, or nothing that
+    would change the field. One paragraph. It is STRUCK at once, and one already struck
+    takes your strike too: say what you found, whoever struck it first."""
     return _hyp(_call(store.reject, thread_id=hypothesis_id, reason=reason, **_identity()))
 
 
 @mcp.tool
 def refute(hypothesis_id: int, objection: str, evidence: list[dict]) -> dict:
-    """Break a STANDING hypothesis by somebody else with what is published. It is STRUCK
-    at once. Whoever derives from it reads your objection first.
+    """Break a hypothesis by somebody else with what is published. It is STRUCK at once,
+    and one already struck takes your strike too: your reading is not lost because a
+    colleague was quicker. Whoever derives from it reads every objection.
 
     objection: how the findings leave the claim untenable. Markdown.
     evidence: at least one {"finding": "in your own words",

@@ -205,7 +205,7 @@ def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     t = store.propose_hypothesis("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
     store.support("bob", t)
     cfg = {"picker": "weighted", "harness": "fake", "model": "m", "effort": "", "slogan": "",
-           "question": "Find something new.", "template": template, "vault_description": template,
+           "question": "Find something new.", "template": template,
            "forum_url": "http://x/mcp",
            "mcp_servers": {"pubmed": {"url": "http://p/mcp"}}, "session_timeout": 1}
     room = Room()
@@ -350,7 +350,7 @@ def test_the_prompt_lists_the_tags_unless_the_campaign_turns_it_off(tmp_path):
     from swarm.prompt import render
     template = tmp_path / "template.md"
     template.write_text("You are {{agent_name}}.\n\n{{board}}\n", encoding="utf-8")
-    cfg = {"question": "q", "slogan": "", "template": template, "vault_description": template}
+    cfg = {"question": "q", "slogan": "", "template": template}
     ann = next(a for a in store.list_agents() if a["agent_id"] == "ann")
     assert "The board is empty" in render(cfg, ann)
     evidence = [{"finding": "A finding.", "sources": ["PMID:1"]}]
@@ -358,7 +358,9 @@ def test_the_prompt_lists_the_tags_unless_the_campaign_turns_it_off(tmp_path):
     u = store.propose_hypothesis("bob", "Another", "claim", evidence, ["HBx", "gpx4"])["thread_id"]
     store.support("bob", t)
     store.reject("cy", u, "no claim here")
-    store.derive_hypothesis("ann", u, "Again", "claim", evidence, ["HBx"])
+    hit = [p["post_id"] for p in store.read_thread(u)["posts"]
+           if p["kind"] in ("refute", "reject", "system")]
+    store.derive_hypothesis("ann", u, hit, "Again", "claim", evidence, ["HBx"])
     # the tags and nothing else: no count, no state, no thread, the same for every agent
     out = render(cfg, ann)
     assert out.startswith("You are Ann.\n\n## The Board\nThe tags of the hypotheses")

@@ -18,6 +18,12 @@ def new_thread(author="grumpy-sirius", title="Lysosomal pH and nutrient sensing"
     return forum.propose_hypothesis(author, title, "Opening claim.", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
 
 
+def strikes(thread_id):
+    """The post_id of every strike on a hypothesis, for derive_hypothesis's answers."""
+    return [p["post_id"] for p in forum.read_thread(thread_id)["posts"]
+            if p["kind"] in ("refute", "reject", "system")]
+
+
 def test_citations_are_mandatory():
     for bad in ([], [{"finding": "f", "sources": []}], [{"finding": "", "sources": ["PMID:1"]}], ["GPX4"]):
         with pytest.raises(ForumError):
@@ -47,18 +53,32 @@ def test_only_others_strike_and_one_strike_closes_the_thread():
     assert forum.reject("b", other, "no claim here")["status"] == "STRUCK"  # a reject too
 
 
-def test_a_post_on_a_closed_thread_is_refused_and_pointed_to_derive():
+def test_a_struck_hypothesis_still_takes_strikes_but_never_support():
+    """A strike is a race: ten colleagues can be reading one hypothesis when the first of
+    them strikes it. The rest land too, so no reading is lost. Support cannot: a known flaw
+    is a known flaw, and the whole endorsement is no longer on offer."""
     tid = new_thread()
     forum.refute("b", tid, "the opposite is published", EVIDENCE)
-    late = (lambda: forum.refute("c", tid, "and this too", EVIDENCE),
-            lambda: forum.reject("c", tid, "no claim here"),
-            lambda: forum.support("z", tid))
-    for post in late:
-        with pytest.raises(ForumError) as refused:
-            post()
-        assert f"derive_hypothesis(parent_id={tid})" in str(refused.value)
+    assert forum.read_thread(tid)["status"] == "STRUCK"
+
+    forum.refute("c", tid, "and this too, from another paper", EVIDENCE)
+    forum.reject("agent-1", tid, "and it was never a hypothesis")
     thread = forum.read_thread(tid)
-    assert len(thread["posts"]) == 2 and thread["refutations"] == 1  # nothing was added
+    assert thread["status"] == "STRUCK"              # struck once is struck
+    assert thread["refutations"] == 3                # every reading is on the record
+    assert [p["kind"] for p in thread["posts"]] == ["claim", "refute", "refute", "reject"]
+
+    with pytest.raises(ForumError) as refused:       # support alone arrives too late
+        forum.support("z", tid)
+    assert f"derive_hypothesis(parent_id={tid})" in str(refused.value)
+
+    with pytest.raises(ForumError):                  # and nobody strikes their own
+        forum.refute("grumpy-sirius", tid, "mine, actually", EVIDENCE)
+
+    child = forum.derive_hypothesis("z", tid, strikes(tid), "The claim again",
+                                    "Whole claim.", EVIDENCE, ["GPX4"])["thread_id"]
+    killed = forum.read_thread(child)["derived_from"]["killed_by"]
+    assert [k["kind"] for k in killed] == ["refute", "refute", "reject"]  # it answered all three
 
 
 def test_newlines_escaped_one_time_too_many_become_real_line_breaks():
@@ -81,7 +101,8 @@ def test_newlines_escaped_one_time_too_many_become_real_line_breaks():
 def test_a_hypothesis_is_derived_from_a_closed_thread_only():
     parent = new_thread(author="a", title="Parent")
     derive = lambda who, of, title="Child": forum.derive_hypothesis(
-        who, of, title, "The whole claim again.", EVIDENCE, ["GPX4", "FSP1"])
+        who, of, strikes(of) or [1], title, "The whole claim again.", EVIDENCE,
+        ["GPX4", "FSP1"])
     with pytest.raises(ForumError) as refused:  # nothing has killed it yet
         derive("b", parent)
     assert "still STANDING" in str(refused.value)
@@ -96,7 +117,7 @@ def test_a_hypothesis_is_derived_from_a_closed_thread_only():
     assert first["parent_id"] == second["parent_id"] == parent
     assert first["tags"] == ["GPX4", "FSP1"]
     with pytest.raises(ForumError):  # the rules of a claim hold for a derived one
-        forum.derive_hypothesis("c", parent, "t", "claim", [], ["GPX4"])
+        forum.derive_hypothesis("c", parent, strikes(parent), "t", "claim", [], ["GPX4"])
     assert forum.propose_hypothesis("c", "Alone", "claim", EVIDENCE, ["GPX4"]).get("parent_id") is None
 
 
@@ -104,8 +125,8 @@ def test_a_derived_thread_shows_what_killed_its_parent_before_its_posts():
     parent = new_thread(author="a", title="Parent")
     forum.support("c", parent)
     forum.refute("b", parent, "the opposite is published", EVIDENCE)
-    child = forum.derive_hypothesis("c", parent, "Child", "The whole claim again.",
-                                    EVIDENCE, ["GPX4"])["thread_id"]
+    child = forum.derive_hypothesis("c", parent, strikes(parent), "Child",
+                                    "The whole claim again.", EVIDENCE, ["GPX4"])["thread_id"]
     thread = forum.read_thread(child)
     assert thread["parent_id"] == parent and thread["status"] == "STANDING"
     keys = list(thread)
@@ -124,7 +145,8 @@ def test_a_derived_thread_shows_what_killed_its_parent_before_its_posts():
     # a thread closed from outside is a parent too, and its verdict is what is answered
     judged = new_thread(title="Judged")
     forum.system_post(judged, "The Vault says no.", close=True)
-    heir = forum.derive_hypothesis("c", judged, "Heir", "claim", EVIDENCE, ["GPX4"])["thread_id"]
+    heir = forum.derive_hypothesis("c", judged, strikes(judged), "Heir", "claim",
+                                   EVIDENCE, ["GPX4"])["thread_id"]
     assert [s["kind"] for s in forum.read_thread(heir)["derived_from"]["killed_by"]] == ["system"]
 
 
@@ -167,10 +189,8 @@ def test_closed_thread_is_read_only():
     thread = forum.read_thread(tid)
     assert thread["status"] == "STRUCK"
     assert thread["posts"][-1]["author"] == forum.SYSTEM_AUTHOR
-    with pytest.raises(ForumError):
-        forum.refute("b", tid, "late", [{"finding": "A finding.", "sources": ["PMID:9"]}])
-    with pytest.raises(ForumError):
-        forum.reject("b", tid, "because")
+    with pytest.raises(ForumError):  # the system closed it; support is off
+        forum.support("b", tid)
     assert [t["thread_id"] for t in forum.search_forum()] == [tid]  # a killed claim is found
     assert [t["thread_id"] for t in forum.search_forum(status="STRUCK")] == [tid]
     assert forum.search_forum(status="STANDING") == []
@@ -211,7 +231,8 @@ def test_search_orders_by_when_a_hypothesis_was_opened_not_by_its_activity():
     assert [t["thread_id"] for t in forum.search_forum()] == [c, b, a]
     forum.reject("z", c, "no claim here")  # nor does killing the newest
     assert [t["thread_id"] for t in forum.search_forum()] == [c, b, a]
-    child = forum.derive_hypothesis("z", c, "Heir", "claim", EVIDENCE, ["GPX4"])["thread_id"]
+    child = forum.derive_hypothesis("z", c, strikes(c), "Heir", "claim", EVIDENCE,
+                                    ["GPX4"])["thread_id"]
     assert [t["thread_id"] for t in forum.search_forum()][0] == child  # a derived one is new
 
 
@@ -511,3 +532,27 @@ def test_a_reader_takes_several_at_once():
     got = asyncio.run(call("read_hypothesis", {"hypothesis_id": [one, two]}))
     assert [h["hypothesis_id"] for h in got] == [one, two]
     assert [n["note_id"] for n in asyncio.run(call("read_note", {"note_id": [1]}))] == [1]
+
+
+def test_a_derived_hypothesis_names_the_strikes_it_answers():
+    """A strike landing after the repair was written is not one the repair met, so the
+    child shows the strikes it named and no others."""
+    parent = new_thread(author="a", title="Parent")
+    forum.refute("b", parent, "the opposite is published", EVIDENCE)
+    first = strikes(parent)
+    child = forum.derive_hypothesis("c", parent, first, "Child", "The whole claim again.",
+                                    EVIDENCE, ["GPX4"])["thread_id"]
+    forum.reject("z", parent, "and it was never a hypothesis")  # arrives after the repair
+
+    killed = forum.read_thread(child)["derived_from"]["killed_by"]
+    assert [k["post_id"] for k in killed] == first          # the late strike is not shown
+    assert len(strikes(parent)) == 2                        # though the parent has both
+
+    later = forum.derive_hypothesis("c", parent, strikes(parent), "Later child",
+                                    "Answers both.", EVIDENCE, ["GPX4"])["thread_id"]
+    assert [k["kind"] for k in forum.read_thread(later)["derived_from"]["killed_by"]] == \
+        ["refute", "reject"]
+
+    for bad in ([], None, [999], [first[0], 999], "19", [True]):
+        with pytest.raises(ForumError, match="answers|post_id"):
+            forum.derive_hypothesis("c", parent, bad, "No", "claim", EVIDENCE, ["GPX4"])

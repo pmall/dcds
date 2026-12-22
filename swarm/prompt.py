@@ -27,7 +27,6 @@ def render(cfg: dict, agent: dict) -> str:
         "agent_id": agent["agent_id"],
         "personality": agent["personality_prompt"],
         "campaign_question": cfg["question"].strip(),
-        "vault_description": cfg["vault_description"].read_text(encoding="utf-8").strip(),
         "slogan": cfg["slogan"].strip(),
         "board": board() if cfg.get("board_index", True) else "",
     }
