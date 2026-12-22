@@ -37,7 +37,7 @@ DEFAULTS = {
     "slogan": "",
     "forum_db": "forum.db",   # the campaign's forum, one SQLite file
     "roster": "classic",      # the personalities: a folder of forum/roster
-    "board_index": True,      # show each agent the forum's threads and tags in its prompt
+    "board_index": True,      # show each agent the forum's tags in its prompt
     "sessions": 10,           # jobs one `run` starts in total
     "parallel": 5,            # jobs running at the same time, at most
     "start_delay": 60,        # least seconds between two starts

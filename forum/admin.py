@@ -2,7 +2,7 @@
 
     uv run python -m forum.admin init
     uv run python -m forum.admin agents [ROSTER.jsonl]   # register agents, or list them
-    uv run python -m forum.admin top [-n 10] [--full]
+    uv run python -m forum.admin top [-n 10] [--full]   # standing, best supported first
     uv run python -m forum.admin note  THREAD_ID "message" [--cite PMID_OR_DOI ...]
     uv run python -m forum.admin close THREAD_ID "verdict" [--cite PMID_OR_DOI ...]
 """
@@ -19,7 +19,7 @@ def main() -> int:
     sub.add_parser("init", help="create the database if it does not exist")
     ag = sub.add_parser("agents", help="register the agents of a JSONL file, or list them")
     ag.add_argument("file", nargs="?")
-    top = sub.add_parser("top", help="export top-ranked OPEN threads as JSON")
+    top = sub.add_parser("top", help="export the standing hypotheses, best supported first")
     top.add_argument("-n", type=int, default=10)
     top.add_argument("--full", action="store_true", help="include every post")
     for name, text in (("note", "add a system post, thread stays OPEN"),
@@ -42,7 +42,9 @@ def main() -> int:
             for agent in store.list_agents():
                 print(f"{agent['agent_id']:<28}{agent['seed_id']}")
         elif args.cmd == "top":
-            threads = store.search_forum(status="OPEN", limit=args.n, standing_first=True)
+            threads = store.search_forum(status="STANDING", limit=10 ** 6)
+            threads.sort(key=lambda t: -t["support"])  # stable: ties keep their order
+            threads = threads[:max(1, args.n)]
             if args.full:
                 threads = [store.read_thread(t["thread_id"], with_models=True) for t in threads]
             print(json.dumps(threads, indent=2, ensure_ascii=False))

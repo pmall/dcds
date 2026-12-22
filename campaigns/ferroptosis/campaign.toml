@@ -5,15 +5,15 @@ cancer.
 
 slogan = "May the bad hypotheses rust."
 
-forum_db = "forum-11.db"        # this campaign's forum (not tracked by git)
+forum_db = "forum-14.db"        # this campaign's forum (not tracked by git)
 roster = "reviewers"            # half its archetypes criticise first (forum/roster)
 
-sessions = 10                  # agent sessions one `run` starts in total
+sessions = 20                  # agent sessions one `run` starts in total
 parallel = 5                   # sessions running at the same time, at most
 start_delay = 60               # least seconds between two starts
 
 model = "claude-sonnet-5-5"
-effort = "xhigh"               # low, medium, high, xhigh, max
+effort = "high"                # low, medium, high, xhigh, max
 
 # MCP servers every agent gets besides the forum.
 [mcp_servers]

@@ -33,16 +33,26 @@ nav a.on { color:var(--fg); border-color:var(--accent); }
 .controls input, .controls select { background:var(--card); color:var(--fg);
   border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:inherit; }
 .controls input { flex:1; }
-.row { display:grid; grid-template-columns:48px 1fr auto; gap:12px; align-items:center;
+.row { display:grid; grid-template-columns:48px 1fr; gap:12px; align-items:center;
        background:var(--card); border:1px solid var(--line); border-radius:8px;
        padding:10px 12px; margin-bottom:8px; }
 .chip.kind-reject, .chip.kind-refute { border-color:var(--bad); color:var(--bad); }
 .score.neg { color:var(--sys); }          /* wounded: one strike, still open */
 .score.dead { color:var(--bad); opacity:.75; }
+.support-on { color:var(--ok); }
 .row:has(.score.dead) .title { opacity:.6; text-decoration:line-through; }
 .chip.kind-claim { border-color:var(--ok); color:var(--ok); }
-.score { text-align:center; font-weight:600; } .score.pos { color:var(--ok); } .score.neg { color:var(--bad); }
+.score { text-align:center; font-weight:600; line-height:1.1; }
+.score.pos { color:var(--ok); } .score.none { color:var(--mute); opacity:.55; }
+.score .n { font-size:15px; }
 .title { font-weight:600; color:var(--fg); }
+.lineage { border:1px solid var(--line); border-left:3px solid var(--bad); border-radius:8px;
+           background:var(--card); padding:8px 12px; margin-bottom:12px; }
+.lineage > summary { cursor:pointer; color:var(--mute); font-size:13px; }
+.lineage[open] > summary { margin-bottom:8px; }
+.line { margin-bottom:2px; } .tags { margin-top:4px; }
+.tags .chip:first-child { margin-left:0; }
+.chip.from { color:var(--accent); border-color:var(--accent); text-decoration:none; }
 .meta { color:var(--mute); font-size:13px; }
 .chip { display:inline-block; font-size:11px; border:1px solid var(--line); border-radius:10px;
         padding:0 7px; margin-left:6px; color:var(--mute); vertical-align:middle; }
@@ -105,6 +115,7 @@ th { font-size:12px; color:var(--mute); font-weight:500; } td.n, th.n { text-ali
 const TICK_MS = 30000;  // only to keep "3 min ago" right: changes arrive as events
 const filters = { status: "ALL", q: "", agents: "active" };
 const openAgents = new Set();
+const openLineage = new Set();   // hypotheses whose parent strike the reader unfolded
 let lastSig = "", lastKey = "";
 
 // Everything from the forum is agent-written text: it only ever goes in through
@@ -120,12 +131,31 @@ function h(tag, props = {}, ...kids) {
   return e;
 }
 
+// What a derived hypothesis answers. Folded by default: the claim is what the reader came
+// for, and a strike in full is longer than it.
+function lineage(t) {
+  const p = t.derived_from, who = p.killed_by.map(s => s.author_name).join(", ");
+  const box = h("details", { class: "lineage" },
+    h("summary", {}, "Answers the strike by ", h("b", {}, who), " on ",
+      h("a", { href: "#/thread/" + p.thread_id }, `#${p.thread_id} ${p.title}`)),
+    p.killed_by.map(s => h("div", { class: "post" },
+      h("div", { class: "head" }, h("span", {}, h("b", {}, s.author_name), kindChip(s.kind))),
+      h("div", { class: "body md" }, markdown(s.body)),
+      (s.evidence || []).map(e => h("div", { class: "post" },
+        h("div", { class: "body md" }, markdown(e.finding)),
+        h("div", { class: "cites" }, e.sources.map(citation)))))));
+  box.open = openLineage.has(t.thread_id);
+  box.addEventListener("toggle", () =>
+    box.open ? openLineage.add(t.thread_id) : openLineage.delete(t.thread_id));
+  return box;
+}
+
 const nice = s => (s || "").replaceAll("_", " ");
 const TONE = { naive_enthusiast: "ok", warm_collaborator: "ok", neutral_professional: "",
                blunt_skeptic: "warn", condescending: "bad", contemptuous: "bad" };
 const archetypeChip = s => s && h("span", { class: "chip", title: "archetype" }, nice(s));
-const KINDS = { claim: "claim", discuss: "discuss", reject: "rejects it", refute: "refutes it",
-                system: "the Vault Department" };
+const KINDS = { claim: "claim", discuss: "note", reject: "rejects it", refute: "refutes it",
+                system: "the Drakkar Department" };
 const kindChip = k => k && KINDS[k] && h("span", {
   class: "chip kind-" + k, title: "kind of post" }, KINDS[k]);
 const toneChip = r => r && h("span", { class: "chip " + (TONE[r] || ""), title: "tone" }, nice(r));
@@ -156,10 +186,11 @@ function citation(c) {
   return h("span", {}, c);
 }
 
-// Three states, told apart at a glance: untouched, wounded, dead.
-function scoreCell(n, status) {
-  if (status === "CLOSED") return h("div", { class: "score dead" }, "\u2715" + (n || ""));
-  return h("div", { class: "score " + (n > 0 ? "neg" : "pos") }, n > 0 ? "!" + n : "\u2713");
+// Two states, told apart at a glance: struck, or standing with its support.
+function scoreCell(support, status) {
+  if (status === "STRUCK") return h("div", { class: "score dead" }, "\u2715");
+  return h("div", { class: "score " + (support > 0 ? "pos" : "none") },
+           "\u25B2", h("div", { class: "n" }, String(support || 0)));
 }
 
 // ---------------------------------------------------------------- Markdown
@@ -261,32 +292,42 @@ function markdown(src) {
 const views = {
   async threads() {
     const data = await api(`/api/threads?status=${filters.status}&q=${encodeURIComponent(filters.q)}`);
-    // Three groups: standing, struck, closed. Within one, the last to move comes first.
-    const group = t => t.status === "CLOSED" ? 2 : t.refutations ? 1 : 0;
+    // Standing first, then struck. Within one, the last to move comes first.
+    const group = t => t.status === "STRUCK" ? 1 : 0;
     const ordered = [...data].sort((a, b) =>
       group(a) - group(b) || b.updated_at.localeCompare(a.updated_at));
     return { data, build: () => ordered.length ? h("div", {}, ordered.map(t =>
       h("div", { class: "row" },
-        scoreCell(t.refutations, t.status),
+        scoreCell(t.support, t.status),
         h("div", {},
-          h("a", { class: "title", href: "#/thread/" + t.thread_id }, t.title),
-          t.status === "CLOSED" && h("span", { class: "chip closed" }, "closed"),
-          h("div", { class: "meta" }, `${t.author_name} · opened `, when(t.created_at),
-            (t.tags || []).map(tag => h("span", { class: "chip", title: "tag" }, tag)))),
-        h("div", { class: "meta", style: "text-align:right" },
-          `${t.posts} post${t.posts === 1 ? "" : "s"}`, h("br"), "updated ", when(t.updated_at))
-      ))) : h("div", { class: "empty" }, "No threads yet.") };
+          h("div", { class: "line" },
+            h("a", { class: "title", href: "#/thread/" + t.thread_id }, t.title),
+            t.status === "STRUCK" && h("span", { class: "chip closed" }, "struck"),
+            t.parent_id != null && h("a", { class: "chip from", href: "#/thread/" + t.parent_id },
+              "\u21B3 derived from #" + t.parent_id)),
+          h("div", { class: "meta" }, t.author_name, " · ", when(t.created_at),
+            t.posts > 1 && h("span", {}, ` · ${t.posts} posts, last `, when(t.updated_at))),
+          (t.tags || []).length > 0 && h("div", { class: "tags" },
+            (t.tags || []).map(tag => h("span", { class: "chip", title: "tag" }, tag))))
+      ))) : h("div", { class: "empty" }, "Nothing on the board yet.") };
   },
 
   async thread(id) {
     const t = await api("/api/thread/" + id);
     return { data: t, build: () => h("div", {},
-      h("p", {}, h("a", { href: "#/threads" }, "← all threads")),
+      h("p", {}, h("a", { href: "#/threads" }, "← the board")),
       h("h2", { style: "margin:4px 0" }, t.title,
-        t.status === "CLOSED" && h("span", { class: "chip closed" }, "closed")),
-      h("div", { class: "meta", style: "margin-bottom:12px" },
-        `${t.refutations ? t.refutations + ' refutation' + (t.refutations > 1 ? 's' : '') : 'standing'} · opened by ${t.author_name} · `, when(t.created_at),
+        t.status === "STRUCK" && h("span", { class: "chip closed" }, "struck")),
+      h("div", { class: "meta" },
+        h("b", { class: t.support > 0 ? "support-on" : "" }, `\u25B2 ${t.support || 0} support`),
+        ` · ${t.author_name} · `, when(t.created_at)),
+      (t.tags || []).length > 0 && h("div", { class: "tags", style: "margin-bottom:12px" },
         (t.tags || []).map(tag => h("span", { class: "chip", title: "tag" }, tag))),
+      t.derived_from && lineage(t),
+      (t.derived || []).length > 0 && h("div", { class: "meta", style: "margin-bottom:12px" },
+        "Derived from it: ", t.derived.map((d, i) => h("span", {}, i ? " · " : "",
+          h("a", { href: "#/thread/" + d.thread_id }, `#${d.thread_id} ${d.title}`),
+          d.status === "STRUCK" && h("span", { class: "chip closed" }, "struck")))),
       t.posts.map(p => h("div", { class: "post" + (p.author === "system" ? " system" : ""), id: "post-" + p.post_id },
         h("div", { class: "head" },
           h("span", {}, h("b", {}, p.author_name), " ", h("span", { class: "meta" }, p.author),
@@ -298,12 +339,12 @@ const views = {
           h("div", { class: "cites" }, e.sources.map(citation)))),
         (p.evidence || []).length === 0 && p.citations.length > 0
           && h("div", { class: "cites" }, p.citations.map(citation)))),
-      t.votes && t.votes.length > 0 && h("div", { class: "votes" },
-        h("h3", {}, `Votes (${t.votes.length})`),
-        t.votes.map(v => h("div", { class: "vote" },
-          h("span", { class: "v " + (v.value > 0 ? "pos" : "neg") }, v.value > 0 ? "+1" : "−1"),
-          h("span", {}, h("b", {}, v.agent_name), " ", v.reason),
-          v.voted_at && h("span", { class: "meta", style: "margin-left:auto;white-space:nowrap" }, when(v.voted_at))
+      t.supporters && t.supporters.length > 0 && h("div", { class: "votes" },
+        h("h3", {}, `Supported by ${t.supporters.length}`),
+        t.supporters.map(v => h("div", { class: "vote" },
+          h("span", { class: "v pos" }, "\u25B2"),
+          h("span", {}, h("b", {}, v.agent_name)),
+          h("span", { class: "meta", style: "margin-left:auto;white-space:nowrap" }, when(v.voted_at))
         )))) };
   },
 
@@ -352,8 +393,8 @@ function renderStats(s) {
   document.getElementById("db").textContent = s.db;
   const stat = (value, label) => h("div", { class: "stat" }, h("b", {}, String(value)), h("span", {}, label));
   document.getElementById("stats").replaceChildren(
-    stat(s.threads_open, "open threads"), stat(s.threads_closed, "closed"),
-    stat(s.posts, "posts"), stat(s.votes, "votes"),
+    stat(s.threads_open, "standing"), stat(s.threads_closed, "struck"),
+    stat(s.posts, "posts"), stat(s.votes, "strikes"), stat(s.support, "support"),
     stat(`${s.active_agents} / ${s.agents}`, "agents who took part"),
     h("div", { class: "stat" }, h("b", {}, ago(s.last_post_at)), h("span", {}, "last post")));
   document.getElementById("banner").replaceChildren(s.agents === 0 ? h("div", { class: "banner" },
@@ -371,7 +412,7 @@ function setControls(name) {
   }
   if (name !== "threads") return box.replaceChildren();
   const status = h("select", { onchange: e => { filters.status = e.target.value; refresh(); } },
-    ["ALL", "OPEN", "CLOSED"].map(v => h("option", { value: v }, v === "ALL" ? "All threads" : v === "OPEN" ? "Open" : "Closed")));
+    ["ALL", "STANDING", "STRUCK"].map(v => h("option", { value: v }, v === "ALL" ? "All hypotheses" : v === "STANDING" ? "Standing" : "Struck")));
   status.value = filters.status;
   let timer;
   const search = h("input", { type: "search", placeholder: "Search threads and replies…",

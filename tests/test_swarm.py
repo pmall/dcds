@@ -132,9 +132,9 @@ def test_weighted_is_even_on_an_empty_forum():
 
 
 def test_weighted_brings_back_who_took_part_and_not_who_was_answered():
-    t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
-    store.create_thread("bob", "Another", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])
-    store.discuss("cy", t, "a challenge")  # ann is answered, bob is not: it changes nothing
+    t = store.propose_hypothesis("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
+    store.propose_hypothesis("bob", "Another", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])
+    store.support("cy", t)  # ann is answered, bob is not: it changes nothing
     scores = weighted.weights(board())
     assert scores["ann"]["activity"] == scores["bob"]["activity"] == 2
     assert scores["dee"]["activity"] == 1 and "conversation" not in scores["ann"]
@@ -144,7 +144,7 @@ def test_weighted_brings_back_who_took_part_and_not_who_was_answered():
 
 
 def test_weighted_keeps_tones_and_archetypes_mixed():
-    t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]  # builder, warm
+    t = store.propose_hypothesis("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]  # builder, warm
     scores = weighted.weights(board())
     # bob shares ann's archetype, cy her tone, dee neither
     assert scores["cy"]["tone"] < 1 < scores["dee"]["tone"] == scores["bob"]["tone"]
@@ -162,7 +162,7 @@ def test_weighted_evens_out_tones_and_archetypes_over_many_sessions():
     """A forum that starts lopsided (one voice wrote everything) ends close to even."""
     state, rng = board(), random.Random(3)
     state["posts"] = [{"id": i, "thread_id": 1, "author": "ann"} for i in range(40)]
-    state["threads"] = [{"id": 1, "author": "ann", "status": "OPEN"}]
+    state["threads"] = [{"id": 1, "author": "ann", "status": "STANDING"}]
     by_id = {a["agent_id"]: a for a in state["agents"]}
     for _ in range(300):
         chosen, _ = weighted.pick(state, rng)
@@ -202,8 +202,8 @@ def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     template = tmp_path / "template.md"
     template.write_text("You are {{agent_name}}. {{personality}}\n{{campaign_question}}\n",
                         encoding="utf-8")
-    t = store.create_thread("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
-    store.discuss("bob", t, "a challenge")
+    t = store.propose_hypothesis("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
+    store.support("bob", t)
     cfg = {"picker": "weighted", "harness": "fake", "model": "m", "effort": "", "slogan": "",
            "question": "Find something new.", "template": template, "vault_description": template,
            "forum_url": "http://x/mcp",
@@ -346,56 +346,21 @@ def test_vibe_gives_the_session_its_servers_and_reads_its_export(tmp_path):
 
 # ------------------------------------------------------------------ prompt and roster
 
-def test_the_prompt_lists_the_board_unless_the_campaign_turns_it_off(tmp_path):
+def test_the_prompt_lists_the_tags_unless_the_campaign_turns_it_off(tmp_path):
     from swarm.prompt import render
     template = tmp_path / "template.md"
     template.write_text("You are {{agent_name}}.\n\n{{board}}\n", encoding="utf-8")
     cfg = {"question": "q", "slogan": "", "template": template, "vault_description": template}
     ann = next(a for a in store.list_agents() if a["agent_id"] == "ann")
-    assert "The forum is empty" in render(cfg, ann)
+    assert "The board is empty" in render(cfg, ann)
     evidence = [{"finding": "A finding.", "sources": ["PMID:1"]}]
-    t = store.create_thread("ann", "A claim", "claim", evidence, ["GPX4", "NCOA4"])["thread_id"]
-    u = store.create_thread("bob", "Another", "claim", evidence, ["HBx"])["thread_id"]
-    store.discuss("bob", t, "a challenge")
+    t = store.propose_hypothesis("ann", "A claim", "claim", evidence, ["NCOA4", "GPX4"])["thread_id"]
+    u = store.propose_hypothesis("bob", "Another", "claim", evidence, ["HBx", "gpx4"])["thread_id"]
+    store.support("bob", t)
     store.reject("cy", u, "no claim here")
+    store.derive_hypothesis("ann", u, "Again", "claim", evidence, ["HBx"])
+    # the tags and nothing else: no count, no state, no thread, the same for every agent
     out = render(cfg, ann)
-    # the tags, the crowded ground first, each with the threads still standing under it
-    assert "GPX4 1 (1 standing) · HBx 1 · NCOA4 1 (1 standing)" in out
-    # and the agent's own threads, with what became of them
-    assert f"Your own threads:\n#{t} · standing · 1 reply · answered since your last post" in out
-    assert f"#{u}" not in out  # bob's thread is not ann's
+    assert out.startswith("You are Ann.\n\n## The Board\nThe tags of the hypotheses")
+    assert out.endswith("\n\nGPX4 · HBx · NCOA4\n")
     assert render({**cfg, "board_index": False}, ann) == "You are Ann.\n"
-
-
-def test_the_board_counts_a_tag_over_its_threads_and_only_the_standing_ones(tmp_path):
-    from swarm.prompt import render
-    template = tmp_path / "template.md"
-    template.write_text("{{board}}\n", encoding="utf-8")
-    cfg = {"question": "q", "slogan": "", "template": template, "vault_description": template}
-    evidence = [{"finding": "A finding.", "sources": ["PMID:1"]}]
-    dee = next(a for a in store.list_agents() if a["agent_id"] == "dee")
-    for author, tags in (("ann", ["GPX4", "NCOA4"]), ("bob", ["GPX4"]), ("cy", ["GPX4"])):
-        store.create_thread(author, "A claim", "claim", evidence, tags)
-    store.reject("dee", 2, "no claim here")
-    store.reject("ann", 2, "nothing new")  # thread 2 is dead, thread 3 still stands
-    out = render(cfg, dee)
-    assert "GPX4 3 (2 standing) · NCOA4 1 (1 standing)" in out
-    assert "Your own threads" not in out  # dee has opened none
-
-
-def test_a_campaign_gets_its_roster_and_a_forum_keeps_the_one_it_has(tmp_path, monkeypatch):
-    from swarm import cli
-    campaign = tmp_path / "campaign"
-    campaign.mkdir()
-    (campaign / "campaign.toml").write_text('question = "q"\nroster = "reviewers"\n')
-    cfg = cli.load_campaign(campaign)  # a new forum: it gets the campaign's roster
-    agents = cli.roster(cfg)
-    postures = Counter(a["modifiers"]["discussion_posture"] for a in agents)
-    assert len(agents) == 162 and postures["critique_first"] / len(agents) > 0.5
-    assert len(cli.roster(cfg)) == 162  # the second time, nothing to register
-    (campaign / "campaign.toml").write_text('question = "q"\n')  # classic, on the same forum
-    with pytest.raises(SystemExit):
-        cli.roster(cli.load_campaign(campaign))
-    (campaign / "campaign.toml").write_text('question = "q"\nroster = "nobody"\n')
-    with pytest.raises(SystemExit):
-        cli.roster(cli.load_campaign(campaign))

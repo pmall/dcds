@@ -2,7 +2,7 @@
 
     GET /                      the page (web/index.html)
     GET /api/stats             totals, and which database file this server uses
-    GET /api/threads           ?status=OPEN|CLOSED|ALL (default ALL) &q=words &limit=200
+    GET /api/threads           ?status=STANDING|STRUCK|ALL (default ALL) &q=words &limit=200
     GET /api/thread/ID         one thread with all its posts
     GET /api/feed              ?limit=50, the newest posts over all threads
     GET /api/events            a stream (server-sent events): one `change` event each time

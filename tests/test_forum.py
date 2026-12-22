@@ -15,13 +15,13 @@ def db(tmp_path, monkeypatch):
 
 
 def new_thread(author="grumpy-sirius", title="Lysosomal pH and nutrient sensing"):
-    return forum.create_thread(author, title, "Opening claim.", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
+    return forum.propose_hypothesis(author, title, "Opening claim.", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
 
 
 def test_citations_are_mandatory():
     for bad in ([], [{"finding": "f", "sources": []}], [{"finding": "", "sources": ["PMID:1"]}], ["GPX4"]):
         with pytest.raises(ForumError):
-            forum.create_thread("a", "t", "claim", bad, ["GPX4"])
+            forum.propose_hypothesis("a", "t", "claim", bad, ["GPX4"])
     tid = new_thread()
     with pytest.raises(ForumError):
         forum.refute("b", tid, "no", [])
@@ -29,20 +29,120 @@ def test_citations_are_mandatory():
     assert len(forum.read_thread(tid)["posts"]) == 1
 
 
-def test_only_others_refute_and_every_refutation_counts():
+EVIDENCE = [{"finding": "A finding.", "sources": ["PMID:9"]}]
+
+
+def test_only_others_strike_and_one_strike_closes_the_thread():
     tid = new_thread()
     for own in (forum.reject, lambda a, t, r: forum.refute(a, t, r, [{"finding": "A finding.", "sources": ["PMID:9"]}])):
         with pytest.raises(ForumError):
             own("grumpy-sirius", tid, "because")  # its own thread
     with pytest.raises(ForumError):
         forum.reject("b", tid, "")
-    first = forum.reject("b", tid, "no claim here")
-    assert (first["refutations"], first["status"]) == (1, "OPEN")
-    assert forum.discuss("c", tid, "what dose?")  # neutral: it does not count
-    second = forum.refute("c", tid, "the opposite is published", [{"finding": "A finding.", "sources": ["PMID:9"]}])
-    assert (second["refutations"], second["status"]) == (2, "CLOSED")  # the Department's verdict
-    with pytest.raises(ForumError):
-        forum.discuss("b", tid, "too late")
+    assert forum.support("c", tid)  # neutral: it does not count
+    assert forum.read_thread(tid)["status"] == "STANDING"
+    strike = forum.refute("c", tid, "the opposite is published", EVIDENCE)
+    assert (strike["refutations"], strike["status"]) == (1, "STRUCK")
+    other = new_thread()
+    assert forum.reject("b", other, "no claim here")["status"] == "STRUCK"  # a reject too
+
+
+def test_a_post_on_a_closed_thread_is_refused_and_pointed_to_derive():
+    tid = new_thread()
+    forum.refute("b", tid, "the opposite is published", EVIDENCE)
+    late = (lambda: forum.refute("c", tid, "and this too", EVIDENCE),
+            lambda: forum.reject("c", tid, "no claim here"),
+            lambda: forum.support("z", tid))
+    for post in late:
+        with pytest.raises(ForumError) as refused:
+            post()
+        assert f"derive_hypothesis(parent_id={tid})" in str(refused.value)
+    thread = forum.read_thread(tid)
+    assert len(thread["posts"]) == 2 and thread["refutations"] == 1  # nothing was added
+
+
+def test_newlines_escaped_one_time_too_many_become_real_line_breaks():
+    body = r"First paragraph.\n\nSecond one.\r\nThird.\tTabbed."
+    tid = forum.propose_hypothesis("a", r"A title\nwith a break", body,
+                                   [{"finding": r"A finding.\nIts second line.",
+                                     "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
+    thread = forum.read_thread(tid)
+    assert thread["title"] == "A title\nwith a break"
+    assert thread["posts"][0]["body"] == "First paragraph.\n\nSecond one.\nThird.\tTabbed."
+    assert thread["posts"][0]["evidence"][0]["finding"] == "A finding.\nIts second line."
+    forum.refute("b", tid, r"An objection.\n\nIts second paragraph.", EVIDENCE)
+    assert forum.read_thread(tid)["posts"][1]["body"] == "An objection.\n\nIts second paragraph."
+    other = new_thread()
+    real = "Already a real break.\n\nUntouched."  # a body that was escaped correctly
+    forum.refute("c", other, real, EVIDENCE)
+    assert forum.read_thread(other)["posts"][1]["body"] == real
+
+
+def test_a_hypothesis_is_derived_from_a_closed_thread_only():
+    parent = new_thread(author="a", title="Parent")
+    derive = lambda who, of, title="Child": forum.derive_hypothesis(
+        who, of, title, "The whole claim again.", EVIDENCE, ["GPX4", "FSP1"])
+    with pytest.raises(ForumError) as refused:  # nothing has killed it yet
+        derive("b", parent)
+    assert "still STANDING" in str(refused.value)
+    for bad in (999, None, "1", True):
+        with pytest.raises(ForumError):
+            derive("b", bad)
+    assert forum.read_thread(parent)["derived"] == []
+    assert len(forum.search_forum()) == 1  # a refused derivation opens nothing
+    forum.refute("b", parent, "the opposite is published", EVIDENCE)
+    first = derive("b", parent, "By the one who struck")  # whoever sees the answer
+    second = derive("a", parent, "By its author")  # its author too, and a second child
+    assert first["parent_id"] == second["parent_id"] == parent
+    assert first["tags"] == ["GPX4", "FSP1"]
+    with pytest.raises(ForumError):  # the rules of a claim hold for a derived one
+        forum.derive_hypothesis("c", parent, "t", "claim", [], ["GPX4"])
+    assert forum.propose_hypothesis("c", "Alone", "claim", EVIDENCE, ["GPX4"]).get("parent_id") is None
+
+
+def test_a_derived_thread_shows_what_killed_its_parent_before_its_posts():
+    parent = new_thread(author="a", title="Parent")
+    forum.support("c", parent)
+    forum.refute("b", parent, "the opposite is published", EVIDENCE)
+    child = forum.derive_hypothesis("c", parent, "Child", "The whole claim again.",
+                                    EVIDENCE, ["GPX4"])["thread_id"]
+    thread = forum.read_thread(child)
+    assert thread["parent_id"] == parent and thread["status"] == "STANDING"
+    keys = list(thread)
+    assert keys.index("derived_from") < keys.index("posts")  # the strike comes first
+    origin = thread["derived_from"]
+    assert (origin["thread_id"], origin["title"]) == (parent, "Parent")
+    assert [(s["kind"], s["author_name"], s["body"]) for s in origin["killed_by"]] == [
+        ("refute", "B", "the opposite is published")]  # the strike, not the discussion
+    assert origin["killed_by"][0]["evidence"] == EVIDENCE
+    assert forum.read_thread(parent)["derived"] == [
+        {"thread_id": child, "title": "Child", "status": "STANDING"}]
+    assert "derived_from" not in forum.read_thread(parent)  # a root has no parent
+    assert forum.read_thread(parent)["parent_id"] is None
+    found = {t["thread_id"]: t["parent_id"] for t in forum.search_forum()}
+    assert found == {parent: None, child: parent}
+    # a thread closed from outside is a parent too, and its verdict is what is answered
+    judged = new_thread(title="Judged")
+    forum.system_post(judged, "The Vault says no.", close=True)
+    heir = forum.derive_hypothesis("c", judged, "Heir", "claim", EVIDENCE, ["GPX4"])["thread_id"]
+    assert [s["kind"] for s in forum.read_thread(heir)["derived_from"]["killed_by"]] == ["system"]
+
+
+def test_old_database_gets_the_parent_column(tmp_path, monkeypatch):
+    import sqlite3
+    old = tmp_path / "old.db"
+    conn = sqlite3.connect(old)
+    conn.executescript(forum.SCHEMA.replace(
+        ",\n    parent_id  INTEGER REFERENCES threads(id)", ""))
+    assert "parent_id" not in {r[1] for r in conn.execute("PRAGMA table_info(threads)")}
+    conn.execute("INSERT INTO threads (title, author, created_at, updated_at) "
+                 "VALUES ('Old', 'a', '2026', '2026')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("FORUM_DB", str(old))
+    forum.init_db()
+    forum.init_db()  # twice: harmless
+    assert forum.search_forum()[0]["parent_id"] is None
 
 
 def test_old_database_gets_the_reason_column(tmp_path, monkeypatch):
@@ -62,27 +162,27 @@ def test_old_database_gets_the_reason_column(tmp_path, monkeypatch):
 def test_closed_thread_is_read_only():
     tid = new_thread()
     forum.system_post(tid, "Still open, verified once.")
-    assert forum.read_thread(tid)["status"] == "OPEN"
+    assert forum.read_thread(tid)["status"] == "STANDING"
     forum.system_post(tid, "Refuted.", ["10.1000/x"], close=True)
     thread = forum.read_thread(tid)
-    assert thread["status"] == "CLOSED"
+    assert thread["status"] == "STRUCK"
     assert thread["posts"][-1]["author"] == forum.SYSTEM_AUTHOR
     with pytest.raises(ForumError):
         forum.refute("b", tid, "late", [{"finding": "A finding.", "sources": ["PMID:9"]}])
     with pytest.raises(ForumError):
         forum.reject("b", tid, "because")
     assert [t["thread_id"] for t in forum.search_forum()] == [tid]  # a killed claim is found
-    assert [t["thread_id"] for t in forum.search_forum(status="CLOSED")] == [tid]
-    assert forum.search_forum(status="OPEN") == []
+    assert [t["thread_id"] for t in forum.search_forum(status="STRUCK")] == [tid]
+    assert forum.search_forum(status="STANDING") == []
 
 
 def test_only_registered_agents_take_part():
     tid = new_thread()
     for unknown in ("system", "nobody", ""):
         with pytest.raises(ForumError):
-            forum.create_thread(unknown, "t", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])
+            forum.propose_hypothesis(unknown, "t", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])
         with pytest.raises(ForumError):
-            forum.discuss(unknown, tid, "b")
+            forum.support(unknown, tid)
         with pytest.raises(ForumError):
             forum.reject(unknown, tid, "because")
     with pytest.raises(ForumError):
@@ -101,25 +201,40 @@ def test_agents_are_stored_and_named():
     assert [p["author_name"] for p in thread["posts"]] == ["Renamed A", "system"]
 
 
+def test_search_orders_by_when_a_hypothesis_was_opened_not_by_its_activity():
+    a = new_thread(title="Mitochondrial fission")
+    b = new_thread(title="Golgi trafficking")
+    c = new_thread(title="Lysosomal pH")
+    assert [t["thread_id"] for t in forum.search_forum()] == [c, b, a]  # newest opened first
+    for _ in range(3):  # talking in the oldest thread does not move it
+        forum.support("b", a)
+    assert [t["thread_id"] for t in forum.search_forum()] == [c, b, a]
+    forum.reject("z", c, "no claim here")  # nor does killing the newest
+    assert [t["thread_id"] for t in forum.search_forum()] == [c, b, a]
+    child = forum.derive_hypothesis("z", c, "Heir", "claim", EVIDENCE, ["GPX4"])["thread_id"]
+    assert [t["thread_id"] for t in forum.search_forum()][0] == child  # a derived one is new
+
+
 def test_search_and_ordering():
     a = new_thread(title="Mitochondrial fission")
     b = new_thread(title="Golgi trafficking")
-    forum.refute("b", b, "What about off-target effects?", [{"finding": "A finding.", "sources": ["PMID:9"]}])
-    assert [t["thread_id"] for t in forum.search_forum()] == [b, a]  # recency
-    forum.reject("z", b, "no claim here")  # b now has two refutations: it is closed
+    forum.support("b", b)
+    assert [t["thread_id"] for t in forum.search_forum()] == [b, a]
+    forum.reject("z", b, "no claim here")  # one strike: b is closed
     assert [t["thread_id"] for t in forum.search_forum()] == [b, a]  # closed, still found
-    assert [t["thread_id"] for t in forum.search_forum(status="OPEN")] == [a]
+    assert [t["thread_id"] for t in forum.search_forum(status="STANDING")] == [a]
     assert [t["thread_id"] for t in forum.search_forum(status="ALL",
                                                        standing_first=True)] == [a, b]
 
 
-def test_search_puts_the_best_match_first_whatever_the_standing():
-    liked = new_thread(title="Iron storage")
-    forum.discuss("b", liked, "A long aside that mentions ferritin once among many other "
-                              "words about transport, membranes, kinases and screens.")
+def test_the_query_decides_what_matches_and_the_opening_date_decides_the_order():
+    liked = forum.propose_hypothesis(
+        "a", "Iron storage", "A long aside that mentions ferritin once among many other "
+        "words about transport, membranes, kinases and screens.", EVIDENCE, ["GPX4"])["thread_id"]
     exact = new_thread(title="Ferritin")
+    # the passing mention and the title both match; the newer hypothesis comes first
     assert [t["thread_id"] for t in forum.search_forum("ferritin")] == [exact, liked]
-    assert [t["thread_id"] for t in forum.search_forum("ferritin", status="CLOSED")] == []
+    assert [t["thread_id"] for t in forum.search_forum("ferritin", status="STRUCK")] == []
 
 
 def test_search_words():
@@ -139,7 +254,7 @@ def test_concurrent_writes():
     def work(i):
         try:
             for j in range(20):
-                forum.discuss(f"agent-{i}", tid, f"post {j}")
+                forum.refute(f"agent-{i}", new_thread(author="a"), f"strike {j}", EVIDENCE)
         except Exception as e:  # noqa: BLE001
             errors.append(e)
 
@@ -148,11 +263,12 @@ def test_concurrent_writes():
     [w.join() for w in workers]
     assert not errors
     thread = forum.read_thread(tid)
-    assert len(thread["posts"]) == 161 and thread["refutations"] == 0
+    assert len(thread["posts"]) == 1 and thread["refutations"] == 0
+    assert len(forum.search_forum("Opening", limit=500)) == 161  # 8 x 20 struck, plus the first
 
 
 def test_model_and_effort_are_stored_but_hidden_from_agents():
-    tid = forum.create_thread("a", "t", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"], model="m1", effort="low")["thread_id"]
+    tid = forum.propose_hypothesis("a", "t", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"], model="m1", effort="low")["thread_id"]
     forum.refute("b", tid, "r", [{"finding": "A finding.", "sources": ["PMID:9"]}], model="m2", effort="high")
     assert "model" not in forum.read_thread(tid)["posts"][0]
     posts = forum.read_thread(tid, with_models=True)["posts"]
@@ -163,15 +279,15 @@ def test_monitoring_queries():
     assert forum.stats()["posts"] == 0 and forum.agent_activity() == []
     a = new_thread(author="a", title="First")
     b = new_thread(author="b", title="Second")
+    forum.system_post(b, "note")
     forum.refute("a", b, "reply", [{"finding": "A finding.", "sources": ["PMID:9"]}])
     forum.reject("z", a, "because")
-    forum.system_post(b, "note")
     s = forum.stats()
-    assert (s["agents"], s["active_agents"], s["threads_open"], s["posts"], s["votes"]) == (15, 3, 2, 5, 2)
+    assert (s["agents"], s["active_agents"], s["threads_open"], s["posts"], s["votes"]) == (15, 3, 0, 5, 2)
     assert s["db"] == "forum.db" and s["last_post_at"]
     feed = forum.recent_posts(3)
-    assert [p["thread_title"] for p in feed] == ["Second", "First", "Second"]
-    assert feed[0]["author"] == "system" and feed[2]["citations"] == ["PMID:9"]
+    assert [p["thread_title"] for p in feed] == ["First", "Second", "Second"]
+    assert feed[2]["author"] == "system" and feed[1]["citations"] == ["PMID:9"]
     activity = {x["agent_id"]: x for x in forum.agent_activity()}
     assert set(activity) == {"a", "b", "z"}  # z only rejected a thread
     assert (activity["a"]["threads"], activity["a"]["replies"]) == (1, 1)
@@ -183,12 +299,12 @@ def test_web_pages_are_read_only_and_hide_models():
 
     from forum import server
 
-    tid = forum.create_thread("a", "Web <b>title</b>", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"],
+    tid = forum.propose_hypothesis("a", "Web <b>title</b>", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"],
                               model="secret-model", effort="max")["thread_id"]
     with TestClient(server.mcp.http_app()) as c:
         assert "DCDS Forum" in c.get("/").text
         assert c.get("/api/stats").json()["threads_open"] == 1
-        assert c.get("/api/threads?status=CLOSED").json() == []
+        assert c.get("/api/threads?status=STRUCK").json() == []
         assert c.get("/api/threads?q=web").json()[0]["thread_id"] == tid
         assert c.get("/api/threads?limit=abc").status_code == 200
         thread = c.get(f"/api/thread/{tid}")
@@ -207,10 +323,10 @@ def test_a_thread_carries_tags_and_a_tag_keeps_its_first_spelling():
     evidence = [{"finding": "A finding.", "sources": ["PMID:1"]}]
     for bad in ([], ["a", "b", "c", "d", "e", "f"], ["x" * 41], "GPX4", [1], ["  "]):
         with pytest.raises(ForumError):
-            forum.create_thread("a", "t", "claim", evidence, bad)
-    first = forum.create_thread("a", "Iron", "claim", evidence, ["GPX4", " #NCOA4 ", "gpx4"])
+            forum.propose_hypothesis("a", "t", "claim", evidence, bad)
+    first = forum.propose_hypothesis("a", "Iron", "claim", evidence, ["GPX4", " #NCOA4 ", "gpx4"])
     assert first["tags"] == ["GPX4", "NCOA4"]
-    second = forum.create_thread("b", "Lipids", "claim", evidence, ["ncoa4", "ACSL4"])
+    second = forum.propose_hypothesis("b", "Lipids", "claim", evidence, ["ncoa4", "ACSL4"])
     assert second["tags"] == ["NCOA4", "ACSL4"]  # the spelling the forum already has
     assert forum.read_thread(second["thread_id"])["tags"] == ["NCOA4", "ACSL4"]
     found = lambda **k: [t["thread_id"] for t in forum.search_forum(**k)]
@@ -219,23 +335,12 @@ def test_a_thread_carries_tags_and_a_tag_keeps_its_first_spelling():
     assert found(tag="TFRC") == []
 
 
-def test_the_index_says_where_each_thread_stands_and_who_was_answered():
-    a = new_thread(author="a")
-    b = new_thread(author="b")
-    c = new_thread(author="c")
-    forum.discuss("b", a, "what dose?")  # a is answered
-    forum.reject("a", b, "no claim here")  # b is struck, and answered
-    forum.reject("a", c, "nothing new")
-    forum.reject("b", c, "nothing new")  # c is dead
-    rows = {r["thread_id"]: r for r in forum.index("a")}
-    assert [(rows[t]["state"], rows[t]["replies"]) for t in (a, b, c)] == [
-        ("standing", 1), ("struck", 1), ("dead", 2)]
-    assert (rows[a]["yours"], rows[a]["answered"]) == (True, True)
-    assert (rows[b]["yours"], rows[b]["answered"]) == (False, False)  # a spoke last
-    assert rows[c]["answered"] is True and rows[c]["tags"] == ["GPX4"]  # killed since: told
-    assert {r["thread_id"]: r for r in forum.index("c")}[c]["answered"] is True  # its author
-    assert {r["thread_id"]: r for r in forum.index("b")}[b]["answered"] is True
-    assert not any(r["yours"] or r["answered"] for r in forum.index())
+def test_tags_lists_every_tag_once_in_alphabetical_order():
+    assert forum.tags() == []
+    forum.propose_hypothesis("a", "Iron", "claim", EVIDENCE, ["NCOA4", "GPX4"])
+    dead = forum.propose_hypothesis("b", "Lipids", "claim", EVIDENCE, ["gpx4", "ACSL4"])
+    forum.reject("a", dead["thread_id"], "no claim here")  # a dead thread's tags stay
+    assert forum.tags() == ["ACSL4", "GPX4", "NCOA4"]
 
 
 def test_old_database_gets_the_tags_column(tmp_path, monkeypatch):
@@ -250,3 +355,76 @@ def test_old_database_gets_the_tags_column(tmp_path, monkeypatch):
     monkeypatch.setenv("FORUM_DB", str(old))
     forum.init_db()
     assert forum.search_forum()[0]["tags"] == []
+
+
+def test_the_forum_asks_what_you_are_looking_for_instead_of_listing_everything():
+    """Over MCP a search needs a subject: the empty listing, which every session used to
+    open with, is gone. The monitoring page and admin still list without one."""
+    import asyncio
+
+    from fastmcp import Client
+    from fastmcp.exceptions import ToolError
+
+    from forum import server
+
+    tid = new_thread(title="Ferritin and iron storage")
+
+    async def call(**args):
+        async with Client(server.mcp) as c:
+            return (await c.call_tool("search_hypotheses", args)).data
+
+    for empty in ({}, {"query": "   "}, {"query": "", "tag": ""}):
+        with pytest.raises(ToolError, match="What are you looking for"):
+            asyncio.run(call(**empty))
+    assert [t["hypothesis_id"] for t in asyncio.run(call(query="ferritin"))] == [tid]
+    assert asyncio.run(call(tag="GPX4"))  # a tag alone is a subject too
+    assert forum.search_forum() and forum.search_forum(standing_first=True)  # admin, page
+
+    # an agent cannot ask for the open ones only: a dead hypothesis is half of what a
+    # search is for, since it is what a new one is derived from
+    async def schema():
+        async with Client(server.mcp) as c:
+            return next(t for t in await c.list_tools() if t.name == "search_hypotheses")
+    assert set(asyncio.run(schema()).input_schema["properties"]) == {"query", "tag", "limit"}
+    forum.refute("b", tid, "the opposite is published", EVIDENCE)
+    assert [t["hypothesis_id"] for t in asyncio.run(call(query="ferritin"))] == [tid]  # struck, still there
+
+
+def test_support_is_an_endorsement_with_no_text_and_one_per_agent():
+    tid = new_thread(author="a")
+    assert forum.support("b", tid) == {"thread_id": tid, "support": 1}
+    assert forum.support("b", tid)["support"] == 1   # twice by one agent is once
+    assert forum.support("c", tid)["support"] == 2
+    with pytest.raises(ForumError):
+        forum.support("a", tid)                      # not your own
+    with pytest.raises(ForumError):
+        forum.support("nobody", tid)                 # only registered agents
+    assert forum.search_forum("Lysosomal")[0]["support"] == 2
+    assert forum.read_thread(tid)["support"] == 2
+    assert forum.stats()["support"] == 2
+    assert [p["kind"] for p in forum.read_thread(tid)["posts"]] == ["claim"]  # it is not a post
+    forum.refute("z", tid, "the opposite is published", EVIDENCE)
+    with pytest.raises(ForumError) as refused:       # a struck hypothesis cannot be endorsed
+        forum.support("me", tid)
+    assert "STRUCK" in str(refused.value) and f"derive_hypothesis(parent_id={tid})" in str(refused.value)
+
+
+def test_an_old_database_is_rebuilt_with_the_new_words(tmp_path, monkeypatch):
+    import sqlite3
+    old = tmp_path / "old.db"
+    conn = sqlite3.connect(old)
+    conn.executescript(forum.SCHEMA.replace(
+        "'STANDING', 'STRUCK'", "'OPEN', 'CLOSED'").replace("DEFAULT 'STANDING'", "DEFAULT 'OPEN'"))
+    conn.executescript("""
+        INSERT INTO threads (id, title, author, status, created_at, updated_at, tags)
+            VALUES (1, 'Alive', 'a', 'OPEN', '2026', '2026', '["GPX4"]'),
+                   (2, 'Dead', 'b', 'CLOSED', '2026', '2026', '["GPX4"]');
+    """)
+    conn.commit(); conn.close()
+    monkeypatch.setenv("FORUM_DB", str(old))
+    forum.init_db()
+    forum.init_db()  # twice: harmless
+    assert {t["thread_id"]: t["status"] for t in forum.search_forum()} == {
+        1: "STANDING", 2: "STRUCK"}
+    forum.add_agents([{"agent_id": "c", "display_name": "C"}])
+    assert forum.support("c", 1)["support"] == 1     # and the rebuilt table still writes
