@@ -63,7 +63,22 @@ CREATE TABLE IF NOT EXISTS votes (
     effort    TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (thread_id, agent_id)
 );
+-- Notes: what an agent read when nothing it found cleared the thresholds. The shape of a
+-- hypothesis, on a list of its own: never searched, never struck, never read by an agent.
+CREATE TABLE IF NOT EXISTS notes (
+    id         INTEGER PRIMARY KEY,
+    title      TEXT NOT NULL,
+    author     TEXT NOT NULL,
+    note       TEXT NOT NULL,
+    facts      TEXT NOT NULL DEFAULT '[]',
+    tags       TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    model      TEXT NOT NULL DEFAULT '',
+    effort     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS notes_author ON notes(author);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text, thread_id UNINDEXED);
+CREATE VIRTUAL TABLE IF NOT EXISTS note_search USING fts5(text, note_id UNINDEXED);
 """
 
 THREAD_COLUMNS = """
@@ -161,6 +176,15 @@ def init_db() -> None:
             """)
             conn.execute("PRAGMA foreign_keys=ON")
 
+        # notes written before they could be searched: index them once
+        if conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0] and not \
+                conn.execute("SELECT COUNT(*) FROM note_search").fetchone()[0]:
+            for row in conn.execute("SELECT id, title, note, facts, tags FROM notes"):
+                conn.execute(
+                    "INSERT INTO note_search (text, note_id) VALUES (?,?)",
+                    ("\n".join([row["title"], " ".join(json.loads(row["tags"])), row["note"]]
+                                + [f["finding"] for f in json.loads(row["facts"])]), row["id"]))
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
@@ -256,7 +280,7 @@ def _thread(conn, thread_id: int) -> sqlite3.Row:
 _TOO_LATE = {
     "refute": "Hypothesis {id} is STRUCK: a colleague struck it before you, and one strike "
               "is enough, so your refutation is not recorded. Read the strike with "
-              "read_hypothesis({id}). If what you found goes further than that strike, do "
+              "read_hypothesis([{id}]). If what you found goes further than that strike, do "
               "not lose it: use it in a hypothesis of your own with "
               "derive_hypothesis(parent_id={id}), which has to hold against that strike and "
               "against your finding.",
@@ -264,7 +288,7 @@ _TOO_LATE = {
               "is enough, so your rejection is not recorded. If you see the hypothesis it "
               "should have been, propose it with derive_hypothesis(parent_id={id}).",
     "support": "Hypothesis {id} is STRUCK: it has a known flaw, so it cannot be supported. "
-               "Read the strike with read_hypothesis({id}). What it needs now is a better "
+               "Read the strike with read_hypothesis([{id}]). What it needs now is a better "
                "hypothesis that answers it: derive_hypothesis(parent_id={id}).",
 }
 
@@ -293,7 +317,8 @@ def _add_post(conn, thread_id, author, body, citations, search_text,
 # ------------------------------------------------------------------ reads
 
 def search_forum(query: str = "", status: str = "ALL", limit: int = 20,
-                 standing_first: bool = False, tag: str = "") -> list[dict]:
+                 standing_first: bool = False, tag: str = "", source: str = "",
+                 offset: int = 0) -> list[dict]:
     """Threads holding every word of the query, the newest hypothesis first, closed ones
     included: a killed claim is part of what the Department knows. The order is the order
     the hypotheses were opened in, never their activity, so a thread cannot climb back by
@@ -319,9 +344,31 @@ def search_forum(query: str = "", status: str = "ALL", limit: int = 20,
     if (tag or "").strip():
         wanted = " ".join(tag.split()).lstrip("#").lower()
         rows = [r for r in rows if wanted in (t.lower() for t in r["tags"])]
+    if (source or "").strip():
+        rows = [r for r in rows if r["thread_id"] in _cited_in(source)]
     if standing_first:  # stable: ties keep their order
         rows.sort(key=lambda r: (r["refutations"] == 0, r["posts"]), reverse=True)
-    return rows[:max(1, limit)]
+    start = max(0, offset)
+    return rows[start:start + max(1, limit)]
+
+
+def _key(source: str) -> str:
+    """A paper is its number: PMID:12345, pmid 12345 and 12345 are one key, and a DOI is
+    matched whole, case ignored."""
+    value = " ".join((source or "").split()).strip().lower()
+    value = re.sub(r"^(pmid|doi)\s*:?\s*", "", value)
+    return value
+
+
+def _cited_in(source: str) -> set:
+    """The hypotheses whose claim or strike cites this paper."""
+    wanted = _key(source)
+    out = set()
+    with connect() as conn:
+        for row in conn.execute("SELECT thread_id, citations FROM posts"):
+            if any(_key(c) == wanted for c in json.loads(row["citations"])):
+                out.add(row["thread_id"])
+    return out
 
 
 def read_thread(thread_id: int, with_models: bool = False, with_votes: bool = False,
@@ -385,12 +432,16 @@ def stats() -> dict:
         return {
             "db": os.path.basename(db_path()),
             "agents": one("SELECT COUNT(*) FROM agents"),
-            "active_agents": one("SELECT COUNT(DISTINCT author) FROM posts "
-                                 f"WHERE author != '{SYSTEM_AUTHOR}'"),
+            # a session that ended in a note leaves no post, and it still took part
+            "active_agents": one("SELECT COUNT(*) FROM (SELECT author FROM posts "
+                                 f"WHERE author != '{SYSTEM_AUTHOR}' "
+                                 "UNION SELECT author FROM notes)"),
             "threads_open": one("SELECT COUNT(*) FROM threads WHERE status = 'STANDING'"),
             "threads_closed": one("SELECT COUNT(*) FROM threads WHERE status = 'STRUCK'"),
             "posts": one("SELECT COUNT(*) FROM posts"),
             "votes": one("SELECT COUNT(*) FROM posts WHERE kind IN ('reject','refute')"),
+            "refutes": one("SELECT COUNT(*) FROM posts WHERE kind = 'refute'"),
+            "rejects": one("SELECT COUNT(*) FROM posts WHERE kind = 'reject'"),
             "support": one("SELECT COUNT(*) FROM votes WHERE value = 1"),
             "last_post_at": one("SELECT MAX(created_at) FROM posts"),
         }
@@ -457,6 +508,88 @@ def propose_hypothesis(agent_id: str, title: str, claim: str, evidence: list, ta
                             model, effort, evidence, kind="claim")
     out = {"thread_id": thread_id, "post_id": post_id, "tags": tags}
     return out if parent_id is None else {**out, "parent_id": parent_id}
+
+
+def write_note(agent_id: str, title: str, note: str, facts: list, tags: list,
+               model: str = "", effort: str = "") -> dict:
+    """What an agent read when nothing it found cleared the thresholds. It is a hypothesis
+    in shape and nothing else: it is not on the board, it is never searched, and no
+    colleague reads it."""
+    title, note = _text(title, "title"), _text(note, "note")
+    facts = _evidence(facts)
+    with connect(write=True) as conn:
+        agent_id = check_agent(conn, agent_id)
+        tags = _tags(conn, tags)
+        note_id = conn.execute(
+            "INSERT INTO notes (title, author, note, facts, tags, created_at, model, effort) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (title, agent_id, note, json.dumps(facts, ensure_ascii=False),
+             json.dumps(tags, ensure_ascii=False), _now(), model, effort)).lastrowid
+        conn.execute("INSERT INTO note_search (text, note_id) VALUES (?,?)",
+                     ("\n".join([title, " ".join(tags), note]
+                                + [f["finding"] for f in facts]), note_id))
+    return {"note_id": note_id, "tags": tags}
+
+
+NOTE_COLUMNS = ("n.id AS note_id, n.title, n.author, "
+                "COALESCE(a.display_name, n.author) AS author_name, n.tags, n.created_at")
+
+
+def search_notes(query: str = "", tag: str = "", source: str = "", limit: int = 50,
+                 offset: int = 0) -> list[dict]:
+    """What colleagues wrote down when nothing they found cleared the thresholds: the
+    titles only, best match first, so that a long record can be dug through. read_note
+    gives one in full."""
+    words = re.findall(r"\w+", query or "")
+    with connect() as conn:
+        order = "n.id DESC"
+        if words:
+            found = [r["note_id"] for r in conn.execute(
+                "SELECT note_id FROM note_search WHERE note_search MATCH ? ORDER BY rank",
+                (" ".join(f'"{w}"' for w in words),))]
+            if not found:
+                return []
+            order = "CASE n.id " + " ".join(
+                f"WHEN {i} THEN {k}" for k, i in enumerate(found)) + " END"
+            where = f"WHERE n.id IN ({','.join('?' * len(found))})"
+            rows = conn.execute(f"SELECT {NOTE_COLUMNS} FROM notes n LEFT JOIN agents a "
+                                f"ON a.agent_id = n.author {where} ORDER BY {order}", found)
+        else:
+            rows = conn.execute(f"SELECT {NOTE_COLUMNS} FROM notes n LEFT JOIN agents a "
+                                f"ON a.agent_id = n.author ORDER BY {order}")
+        out = [{**dict(r), "tags": json.loads(r["tags"])} for r in rows]
+        if (tag or "").strip():
+            wanted = " ".join(tag.split()).lstrip("#").lower()
+            out = [r for r in out if wanted in (t.lower() for t in r["tags"])]
+        if (source or "").strip():
+            cited = {r["id"] for r in conn.execute("SELECT id, facts FROM notes")
+                     if any(_key(s) == _key(source) for f in json.loads(r["facts"])
+                            for s in f["sources"])}
+            out = [r for r in out if r["note_id"] in cited]
+    start = max(0, offset)
+    return out[start:start + max(1, limit)]
+
+
+def read_note(note_id: int) -> dict:
+    """One note in full: what its author read, and the facts with their sources."""
+    with connect() as conn:
+        row = conn.execute(
+            f"SELECT {NOTE_COLUMNS}, n.note, n.facts FROM notes n "
+            "LEFT JOIN agents a ON a.agent_id = n.author WHERE n.id = ?", (note_id,)).fetchone()
+        if row is None:
+            raise ForumError(f"There is no note {note_id}.")
+        return {**dict(row), "tags": json.loads(row["tags"]), "facts": json.loads(row["facts"])}
+
+
+def notes() -> list[dict]:
+    """Every note, newest first. For us, never for an agent."""
+    with connect() as conn:
+        return [{**dict(r), "facts": json.loads(r["facts"]), "tags": json.loads(r["tags"])}
+                for r in conn.execute(
+                    "SELECT n.id AS note_id, n.title, n.author, "
+                    "COALESCE(a.display_name, n.author) AS author_name, n.note, n.facts, "
+                    "n.tags, n.created_at FROM notes n "
+                    "LEFT JOIN agents a ON a.agent_id = n.author ORDER BY n.id DESC")]
 
 
 def derive_hypothesis(agent_id: str, parent_id: int, title: str, claim: str, evidence: list,

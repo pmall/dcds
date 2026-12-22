@@ -91,6 +91,10 @@ def register(mcp) -> None:
     async def feed(request: Request) -> JSONResponse:
         return await answer(store.recent_posts, _limit(request, 50, 200))
 
+    @mcp.custom_route("/api/notes", methods=["GET"])
+    async def notes(request: Request) -> JSONResponse:
+        return await answer(store.notes)
+
     @mcp.custom_route("/api/events", methods=["GET"])
     async def events(request: Request) -> StreamingResponse:
         return StreamingResponse(changes(request), media_type="text/event-stream",

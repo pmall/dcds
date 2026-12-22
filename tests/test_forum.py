@@ -373,7 +373,7 @@ def test_the_forum_asks_what_you_are_looking_for_instead_of_listing_everything()
         async with Client(server.mcp) as c:
             return (await c.call_tool("search_hypotheses", args)).data
 
-    for empty in ({}, {"query": "   "}, {"query": "", "tag": ""}):
+    for empty in ({}, {"query": "   "}, {"query": "", "tag": "", "source": ""}):
         with pytest.raises(ToolError, match="What are you looking for"):
             asyncio.run(call(**empty))
     assert [t["hypothesis_id"] for t in asyncio.run(call(query="ferritin"))] == [tid]
@@ -385,7 +385,7 @@ def test_the_forum_asks_what_you_are_looking_for_instead_of_listing_everything()
     async def schema():
         async with Client(server.mcp) as c:
             return next(t for t in await c.list_tools() if t.name == "search_hypotheses")
-    assert set(asyncio.run(schema()).input_schema["properties"]) == {"query", "tag", "limit"}
+    assert set(asyncio.run(schema()).input_schema["properties"]) == {"query", "tag", "source", "limit", "offset"}
     forum.refute("b", tid, "the opposite is published", EVIDENCE)
     assert [t["hypothesis_id"] for t in asyncio.run(call(query="ferritin"))] == [tid]  # struck, still there
 
@@ -428,3 +428,86 @@ def test_an_old_database_is_rebuilt_with_the_new_words(tmp_path, monkeypatch):
         1: "STANDING", 2: "STRUCK"}
     forum.add_agents([{"agent_id": "c", "display_name": "C"}])
     assert forum.support("c", 1)["support"] == 1     # and the rebuilt table still writes
+
+
+def test_a_note_is_a_hypothesis_in_shape_and_on_no_board():
+    note = forum.write_note("a", "What I read about ferritinophagy", "Nothing here clears "
+                            "the bar.", EVIDENCE, ["GPX4", "ferritinophagy"])
+    assert note == {"note_id": 1, "tags": ["GPX4", "ferritinophagy"]}
+    with pytest.raises(ForumError):
+        forum.write_note("nobody", "t", "body", EVIDENCE, ["GPX4"])   # registered agents only
+    with pytest.raises(ForumError):
+        forum.write_note("a", "t", "body", [], ["GPX4"])              # a fact needs a source
+    tid = new_thread(title="Ferritinophagy")
+    assert [t["thread_id"] for t in forum.search_forum("ferritinophagy")] == [tid]  # not searched
+    assert forum.tags() == ["GPX4"]                       # a note's tags are not on the board
+    assert forum.stats()["threads_open"] == 1             # and it is not a hypothesis
+    kept = forum.notes()[0]                               # we read them, agents never do
+    assert (kept["title"], kept["author_name"], kept["tags"]) == (
+        "What I read about ferritinophagy", "A", ["GPX4", "ferritinophagy"])
+    assert kept["facts"] == EVIDENCE
+
+
+def test_a_paper_tells_you_what_the_department_made_of_it():
+    """The third way in: a PMID returns the hypotheses built on that paper and, apart, the
+    notes that cite it. The key is the number, however it was written down."""
+    kept = forum.propose_hypothesis("a", "Ferritinophagy sets the iron ceiling", "The claim.",
+                                    [{"finding": "NCOA4 carries ferritin.",
+                                      "sources": ["PMID:31341276"]}], ["NCOA4"])["thread_id"]
+    forum.propose_hypothesis("b", "Something else entirely", "Another claim.",
+                             [{"finding": "Unrelated.", "sources": ["PMID:99999999"]}], ["ACSL4"])
+    forum.write_note("a", "Nothing clears the bar on iron", "What I read.",
+                     [{"finding": "The same paper, read again.", "sources": ["pmid 31341276"]}],
+                     ["NCOA4"])
+
+    assert [t["thread_id"] for t in forum.search_forum(source="PMID:31341276")] == [kept]
+    assert [t["thread_id"] for t in forum.search_forum(source="31341276")] == [kept]
+    assert forum.search_forum(source="PMID:00000000") == []
+    found = forum.search_notes(source="PMID:31341276")
+    assert [n["note_id"] for n in found] == [1]
+    assert "note" not in found[0]  # the title and its metadata, nothing more
+    assert forum.read_note(1)["facts"][0]["finding"] == "The same paper, read again."
+
+
+def test_notes_are_dug_through_by_title_and_read_one_by_one():
+    """A long record needs paging and a reader: the search gives titles best match first,
+    read_note gives the body."""
+    for i in range(5):
+        forum.write_note("a", f"Note {i} about lipid peroxidation", f"Body {i}.",
+                         [{"finding": f"Finding {i}.", "sources": [f"PMID:1000000{i}"]}],
+                         ["peroxidation"])
+    forum.write_note("a", "A note about iron instead", "Iron body.",
+                     [{"finding": "Iron finding.", "sources": ["PMID:20000000"]}], ["iron"])
+
+    assert len(forum.search_notes(query="peroxidation")) == 5
+    assert len(forum.search_notes(tag="iron")) == 1
+    page = forum.search_notes(query="peroxidation", limit=2)
+    rest = forum.search_notes(query="peroxidation", limit=2, offset=2)
+    assert len(page) == len(rest) == 2
+    assert not {n["note_id"] for n in page} & {n["note_id"] for n in rest}
+    assert forum.read_note(page[0]["note_id"])["note"].startswith("Body ")
+    with pytest.raises(forum.ForumError, match="no note 404"):
+        forum.read_note(404)
+
+
+def test_a_reader_takes_several_at_once():
+    """Having scanned fifty titles, an agent opens the handful it wants in one call."""
+    import asyncio
+
+    from fastmcp import Client
+
+    from forum import server
+
+    
+    one = new_thread(title="The first")
+    two = new_thread(title="The second")
+    forum.write_note("a", "A note", "Body.",
+                     [{"finding": "A finding.", "sources": ["PMID:31341276"]}], ["GPX4"])
+
+    async def call(name, args):
+        async with Client(server.mcp) as c:
+            return (await c.call_tool(name, args)).data
+
+    got = asyncio.run(call("read_hypothesis", {"hypothesis_id": [one, two]}))
+    assert [h["hypothesis_id"] for h in got] == [one, two]
+    assert [n["note_id"] for n in asyncio.run(call("read_note", {"note_id": [1]}))] == [1]

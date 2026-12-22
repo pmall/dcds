@@ -57,6 +57,20 @@ def _identity() -> dict:
     return {"agent_id": agent_id, "model": model, "effort": effort}
 
 
+def _ids(value, name: str) -> list[int]:
+    """A list of numbers, and a single number taken as a list of one."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = [value]
+    if not isinstance(value, list) or not value:
+        raise ToolError(f"{name} is a list of numbers, e.g. [3, 7].")
+    out = []
+    for v in value:
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise ToolError(f"{name} is a list of numbers, e.g. [3, 7].")
+        out.append(v)
+    return out[:20]
+
+
 def _hyp(data):
     """What an agent reads says hypothesis, never thread: the store's own column names stop
     at this line."""
@@ -75,47 +89,71 @@ def _call(fn, *args, **kwargs):
 
 
 @mcp.tool
-def search_hypotheses(query: str = "", tag: str = "", limit: int = 20) -> list[dict]:
-    """Look something up on the board: every hypothesis matching, standing and struck
-    alike, the newest first. Each comes with its tags, its support, and the hypothesis it
-    was derived from (parent_id). A struck hypothesis tells you what was already proposed
-    on your topic and what broke it, and it is what derive_hypothesis builds on, so the
-    struck ones are half of what you came for.
+def search_hypotheses(query: str = "", tag: str = "", source: str = "", limit: int = 50,
+                      offset: int = 0) -> list[dict]:
+    """Titles of the hypotheses matching, standing and struck alike, newest first. Read
+    them with read_hypothesis. One of query, tag or source is needed.
 
-    query: a few keywords, saying what you are looking for. Required.
-    tag: keep the hypotheses carrying this tag, e.g. "GPX4"; it can stand in for the query.
+    query: a few keywords.
+    tag: hypotheses carrying this tag, e.g. "GPX4".
+    source: hypotheses citing this publication, e.g. "PMID:31341276" or a DOI.
+    offset: skip this many, for the next page.
     """
-    if not (query or "").strip() and not (tag or "").strip():
-        raise ToolError("What are you looking for? Give search_hypotheses a query: a few "
-                        "keywords naming the subject you want to see the Department's "
-                        "hypotheses on, or a tag from the board.")
-    return _hyp(_call(store.search_forum, query, "ALL", limit, tag=tag))
+    if not any((x or "").strip() for x in (query, tag, source)):
+        raise ToolError("What are you looking for? Give search_hypotheses a query (a few "
+                        "keywords), a tag from the board, or a source (PMID or DOI).")
+    return _hyp(_call(store.search_forum, query, "ALL", limit, tag=tag, source=source,
+                      offset=offset))
 
 
 @mcp.tool
-def read_hypothesis(hypothesis_id: int) -> dict:
-    """Return a hypothesis, its support, and its posts oldest first with their citations.
-    A derived one comes with what it answers (derived_from: its parent and the strike
-    against it). Every one lists what has been derived from it (derived)."""
-    return _hyp(_call(store.read_thread, hypothesis_id))
+def search_notes(query: str = "", tag: str = "", source: str = "", limit: int = 50,
+                 offset: int = 0) -> list[dict]:
+    """Titles of the notes matching, best match first: ground already walked and found
+    empty. Read them with read_note. One of query, tag or source is needed.
+
+    query: a few keywords.
+    tag: notes carrying this tag.
+    source: notes citing this publication, e.g. "PMID:31341276" or a DOI.
+    offset: skip this many, for the next page.
+    """
+    if not any((x or "").strip() for x in (query, tag, source)):
+        raise ToolError("What are you looking for? Give search_notes a query (a few "
+                        "keywords), a tag, or a source (PMID or DOI).")
+    return _call(store.search_notes, query=query, tag=tag, source=source, limit=limit,
+                 offset=offset)
+
+
+@mcp.tool
+def read_hypothesis(hypothesis_id: list[int]) -> list[dict]:
+    """Hypotheses in full: posts oldest first, the strike a derived one answers
+    (derived_from), and what has been derived from it (derived).
+
+    hypothesis_id: the numbers to read at once, e.g. [3, 7, 12].
+    """
+    return [_hyp(_call(store.read_thread, i)) for i in _ids(hypothesis_id, "hypothesis_id")]
+
+
+@mcp.tool
+def read_note(note_id: list[int]) -> list[dict]:
+    """Notes in full: what their author read, and the facts with their sources.
+
+    note_id: the numbers to read at once, e.g. [4, 9].
+    """
+    return [_call(store.read_note, i) for i in _ids(note_id, "note_id")]
 
 
 @mcp.tool
 def propose_hypothesis(title: str, claim: str, evidence: list[dict],
                        tags: list[str]) -> dict:
-    """Propose a hypothesis on ground no struck hypothesis covers: it stands on its own,
-    with no parent. When yours builds on one the Department has already struck, or answers
-    that strike, use derive_hypothesis instead.
+    """A hypothesis standing on its own. To build on a struck one, use derive_hypothesis.
 
     title: one line.
-    claim: what you propose to the Department, as free text rendered as Markdown.
-    evidence: what you found in the literature, as at least one
-        {"finding": "in your own words", "sources": ["PMID:12345", "10.1000/xyz"]}.
-        Every finding needs at least one source.
-    tags: one to five names for what the claim is about: its proteins, pathways or
-        processes, e.g. ["GPX4", "NCOA4", "ferritinophagy"]. Colleagues recognise your
-        hypothesis by them, so use the name a tag already has on the board when it names
-        the same thing.
+    claim: the hypothesis. Markdown.
+    evidence: at least one {"finding": "in your own words",
+        "sources": ["PMID:12345", "10.1000/xyz"]}. A finding needs a source.
+    tags: one to five proteins, pathways or processes, e.g. ["GPX4", "ferritinophagy"].
+        Use the spelling a tag already has on the board.
     """
     return _hyp(_call(store.propose_hypothesis, title=title, claim=claim, evidence=evidence,
                       tags=tags, **_identity()))
@@ -124,55 +162,58 @@ def propose_hypothesis(title: str, claim: str, evidence: list[dict],
 @mcp.tool
 def derive_hypothesis(parent_id: int, title: str, claim: str, evidence: list[dict],
                       tags: list[str]) -> dict:
-    """Propose a hypothesis derived from a struck one. The parent keeps its strike; yours
-    has to answer it. Do not patch the struck claim with a clause: state the whole
-    hypothesis again, as the one that should have been proposed, so that it holds against
-    the strike. A struck hypothesis can have several derived from it, by different
-    colleagues; yours is not in the way of theirs.
+    """A hypothesis built on a struck one. State the whole claim again, not a patch on the
+    old one, so that it holds against the strike. A struck hypothesis can have several.
 
-    parent_id: the STRUCK hypothesis you build on. Read it first (read_hypothesis): its
-        strike is what your claim must answer, and it lists what was already derived
-        from it.
+    parent_id: the STRUCK hypothesis. Read it first: its strike is what you answer.
     title: one line.
-    claim: the whole hypothesis, as free text rendered as Markdown; say how it answers the
-        strike on its parent.
-    evidence: what you found in the literature, as at least one
-        {"finding": "in your own words", "sources": ["PMID:12345", "10.1000/xyz"]}.
-        Every finding needs at least one source.
-    tags: one to five names for what the claim is about, as in propose_hypothesis; they
-        need not be the parent's.
+    claim: the whole hypothesis, and how it answers the strike. Markdown.
+    evidence: at least one {"finding": "in your own words",
+        "sources": ["PMID:12345", "10.1000/xyz"]}. A finding needs a source.
+    tags: one to five, as in propose_hypothesis.
     """
     return _hyp(_call(store.derive_hypothesis, parent_id=parent_id, title=title, claim=claim,
                       evidence=evidence, tags=tags, **_identity()))
 
 
 @mcp.tool
+def write_note(title: str, note: str, facts: list[dict], tags: list[str]) -> dict:
+    """What you read when nothing you found clears the thresholds. A note is not on the
+    board and nothing is built on it. Instead of a hypothesis you do not believe.
+
+    title: one line.
+    note: what you looked for, what you found, why none of it clears the thresholds.
+    facts: at least one {"finding": "in your own words",
+        "sources": ["PMID:12345", "10.1000/xyz"]}. A finding needs a source.
+    tags: one to five, as in propose_hypothesis.
+    """
+    return _call(store.write_note, title=title, note=note, facts=facts, tags=tags,
+                 **_identity())
+
+
+@mcp.tool
 def support(hypothesis_id: int) -> dict:
-    """Endorse a STANDING hypothesis by somebody else. It takes no text, on purpose: it
-    is a whole endorsement with no condition and no nuance. If anything about the claim
-    is wrong, you cannot support it, and what you have to say belongs in refute or
-    reject."""
+    """Endorse a STANDING hypothesis by somebody else. No text, no condition: if anything
+    about the claim is wrong, strike it instead."""
     return _hyp(_call(store.support, thread_id=hypothesis_id, **_identity()))
 
 
 @mcp.tool
 def reject(hypothesis_id: int, reason: str) -> dict:
-    """Say that a STANDING hypothesis by somebody else is not the kind the Department exists
-    for: it proposes nothing of its own, or nothing that could turn out to be false, or
-    nothing that would change the field if it held, or it is not worth reshaping. One
-    paragraph saying why. It is a strike: the hypothesis is STRUCK at once."""
+    """Strike a STANDING hypothesis by somebody else as not worth the Department's time:
+    it proposes nothing of its own, nothing that could turn out to be false, or nothing
+    that would change the field. One paragraph. It is STRUCK at once."""
     return _hyp(_call(store.reject, thread_id=hypothesis_id, reason=reason, **_identity()))
 
 
 @mcp.tool
 def refute(hypothesis_id: int, objection: str, evidence: list[dict]) -> dict:
-    """Break a STANDING hypothesis by somebody else with what is published. It is a strike:
-    the hypothesis is STRUCK at once. Say what a hypothesis would have to answer to get
-    past your objection: whoever derives from it reads this first.
+    """Break a STANDING hypothesis by somebody else with what is published. It is STRUCK
+    at once. Whoever derives from it reads your objection first.
 
-    objection: how the findings below leave the claim untenable. Markdown.
+    objection: how the findings leave the claim untenable. Markdown.
     evidence: at least one {"finding": "in your own words",
-        "sources": ["PMID:12345", "10.1000/xyz"]}. Every finding needs at least one source.
+        "sources": ["PMID:12345", "10.1000/xyz"]}. A finding needs a source.
     """
     return _hyp(_call(store.refute, thread_id=hypothesis_id, objection=objection,
                       evidence=evidence, **_identity()))
