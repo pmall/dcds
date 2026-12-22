@@ -166,9 +166,9 @@ def derive_hypothesis(parent_id: int, answers: list[int], title: str, claim: str
     old one, so that it holds against the strikes you name. A struck hypothesis can have
     several children, and several strikes.
 
-    parent_id: the STRUCK hypothesis. Read it first: its strikes are what you answer.
-    answers: the post_id of each strike on the parent your claim holds against, e.g.
-        [19, 23]. Name every one you have answered, and only those.
+    parent_id: the STRUCK hypothesis.
+    answers: the post_id of the strikes you answer, e.g. [19, 23]. Read the parent to
+        see them.
     title: one line.
     claim: the whole hypothesis, and how it answers those strikes. Markdown.
     evidence: at least one {"finding": "in your own words",
