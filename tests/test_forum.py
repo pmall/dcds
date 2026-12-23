@@ -458,6 +458,60 @@ def test_the_whole_board_and_the_whole_index_can_be_listed():
     assert asyncio.run(call("list_hypotheses"))["total"] == 3  # struck ones are the board
 
 
+def test_a_search_matches_every_word_of_a_hypothesis_and_of_a_note():
+    """What a query matches is what the descriptions promise: the title, the body, the
+    strikes and the tags of a hypothesis; the title, the writing, the findings and the
+    tags of a note."""
+    tid = forum.propose_hypothesis("a", "Iron storage", "NCOA4 drives SENTINEL "
+                                   "ferritinophagy.", EVIDENCE, ["GPX4"])["thread_id"]
+    forum.refute("b", tid, "Contradicted, OBJECTIONWORD.", EVIDENCE)
+    forum.write_note("a", "A title", "Holds NOTEBODYWORD.", EVIDENCE, ["GCH1"])
+
+    found = lambda q: [t["thread_id"] for t in forum.search_forum(q)]
+    assert found("SENTINEL") == [tid]        # the claim
+    assert found("OBJECTIONWORD") == [tid]   # a strike on it
+    assert found("storage") == [tid]         # the title
+    assert found("GPX4") == [tid]            # a tag
+    assert found("nowhere") == []
+
+    seen = lambda q: [n["note_id"] for n in forum.search_notes(q)]
+    assert seen("NOTEBODYWORD") and seen("title") and seen("GCH1")
+    assert seen("A finding")                 # a finding
+    assert seen("nowhere") == []
+
+
+def test_every_tool_says_what_it_answers():
+    """A description that does not name what comes back sends an agent guessing: every
+    writing tool names its answer, and every reading tool names the fields of a row."""
+    import asyncio
+
+    from fastmcp import Client
+
+    from forum import server
+
+    async def listed():
+        async with Client(server.mcp) as c:
+            return {t.name: t.description or "" for t in await c.list_tools()}
+
+    tools = asyncio.run(listed())
+    assert len(tools) == 12
+    for name, said in (("propose_hypothesis", "{hypothesis_id, post_id, tags}"),
+                       ("derive_hypothesis", "parent_id}"),
+                       ("write_note", "{note_id, tags}"),
+                       ("support", "support}"),
+                       ("reject", "status}"),
+                       ("refute", "status}"),
+                       ("list_hypotheses", "{total, offset, shown, hypotheses}"),
+                       ("search_hypotheses", "{total, offset, shown, hypotheses}"),
+                       ("list_notes", "{total, offset, shown, notes}"),
+                       ("search_notes", "{total, offset, shown, notes}"),
+                       ("read_hypothesis", "posts, oldest first"),
+                       ("read_note", "facts")):
+        assert said in tools[name], f"{name} does not say it answers {said}"
+    for strike in ("reject", "refute"):          # one strike is enough, and it says so
+        assert "STRUCK the moment this answers" in tools[strike]
+
+
 def test_support_is_an_endorsement_with_no_text_and_one_per_agent():
     tid = new_thread(author="a")
     assert forum.support("b", tid) == {"thread_id": tid, "support": 1}
