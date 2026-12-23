@@ -729,10 +729,12 @@ def system_post(thread_id: int, body: str, citations: list[str] | None = None,
 # ------------------------------------------------------------------ the swarm
 
 def tags() -> list[str]:
-    """Every tag the forum's threads carry, in alphabetical order: what an agent is shown
-    of the forum when its session starts (swarm/prompt.py)."""
+    """Every tag the forum carries, hypotheses and notes alike, in alphabetical order:
+    what an agent is shown of the forum when its session starts (swarm/prompt.py). A note
+    on ground no hypothesis covers is reachable only if its tags are here."""
     with connect() as conn:
-        found = {tag for r in conn.execute("SELECT tags FROM threads")
+        found = {tag for r in conn.execute(
+                     "SELECT tags FROM threads UNION ALL SELECT tags FROM notes")
                  for tag in json.loads(r["tags"])}
     return sorted(found, key=str.lower)
 

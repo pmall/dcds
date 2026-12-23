@@ -8,8 +8,8 @@ import re
 from forum import store
 
 BOARD = """## The Board
-The tags of the hypotheses the board holds. The board has content about each of them, \
-which a search by that tag brings up.
+The tags the Department carries, from the board and from its notes. Searching hypotheses \
+and notes by a tag brings up what it has on that tag.
 
 """
 EMPTY = "## The Board\nThe board is empty as you arrive: no colleague has proposed anything yet."

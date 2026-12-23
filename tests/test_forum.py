@@ -461,7 +461,9 @@ def test_a_note_is_a_hypothesis_in_shape_and_on_no_board():
         forum.write_note("a", "t", "body", [], ["GPX4"])              # a fact needs a source
     tid = new_thread(title="Ferritinophagy")
     assert [t["thread_id"] for t in forum.search_forum("ferritinophagy")] == [tid]  # not searched
-    assert forum.tags() == ["GPX4"]                       # a note's tags are not on the board
+    # a note's tags reach the arriving agent, or a note on ground no hypothesis covers
+    # is written where nobody will look for it
+    assert forum.tags() == ["ferritinophagy", "GPX4"]
     assert forum.stats()["threads_open"] == 1             # and it is not a hypothesis
     kept = forum.notes()[0]                               # we read them, agents never do
     assert (kept["title"], kept["author_name"], kept["tags"]) == (

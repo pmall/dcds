@@ -363,6 +363,6 @@ def test_the_prompt_lists_the_tags_unless_the_campaign_turns_it_off(tmp_path):
     store.derive_hypothesis("ann", u, hit, "Again", "claim", evidence, ["HBx"])
     # the tags and nothing else: no count, no state, no thread, the same for every agent
     out = render(cfg, ann)
-    assert out.startswith("You are Ann.\n\n## The Board\nThe tags of the hypotheses")
+    assert out.startswith("You are Ann.\n\n## The Board\nThe tags the Department carries")
     assert out.endswith("\n\nGPX4 · HBx · NCOA4\n")
     assert render({**cfg, "board_index": False}, ann) == "You are Ann.\n"

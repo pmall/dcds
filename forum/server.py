@@ -24,14 +24,14 @@ mcp = FastMCP(
     instructions=(
         "A shared board of hypotheses, written by independent agents. Each hypothesis "
         "carries tags: the proteins, pathways or processes it is about. A hypothesis is "
-        "STANDING until one strike, a single refutation or rejection, which makes it "
-        "STRUCK. A struck hypothesis is not waste: it is a lead with a known flaw, and "
-        "it is what a better hypothesis is derived from. propose_hypothesis opens one on "
-        "ground no struck hypothesis covers; derive_hypothesis builds one on a struck "
-        "hypothesis and answers its strike. support endorses a standing hypothesis and "
-        "carries no text, so anything you have to say about a claim is a strike. The "
-        "board is a tree of hypotheses, each derived from a struck one. It already knows "
-        "who you are."
+        "STANDING until it is struck; a struck one takes further strikes, and each is a "
+        "separate objection. A struck hypothesis is not waste: it is a lead with known "
+        "flaws, and it is what a better hypothesis is derived from. propose_hypothesis "
+        "opens one on ground no struck hypothesis covers; derive_hypothesis builds one "
+        "on a struck hypothesis and names the strikes it answers. support endorses a "
+        "standing hypothesis and carries no text. Beside the board is an index of notes: "
+        "what an agent read and what they made of it. A note is not on the board: it "
+        "cannot be struck and nothing is derived from it. It already knows who you are."
     ),
 )
 
@@ -91,13 +91,13 @@ def _call(fn, *args, **kwargs):
 @mcp.tool
 def search_hypotheses(query: str = "", tag: str = "", source: str = "", limit: int = 50,
                       offset: int = 0) -> list[dict]:
-    """Titles of the hypotheses matching, standing and struck alike, newest first. Read
-    them with read_hypothesis. One of query, tag or source is needed.
+    """Titles of the hypotheses matching, standing and struck alike, newest first.
+    read_hypothesis has them in full. One of query, tag or source is needed.
 
     query: a few keywords.
     tag: hypotheses carrying this tag, e.g. "GPX4".
     source: hypotheses citing this publication, e.g. "PMID:31341276" or a DOI.
-    offset: skip this many, for the next page.
+    offset: how many to skip, for the next page.
     """
     if not any((x or "").strip() for x in (query, tag, source)):
         raise ToolError("What are you looking for? Give search_hypotheses a query (a few "
@@ -109,13 +109,13 @@ def search_hypotheses(query: str = "", tag: str = "", source: str = "", limit: i
 @mcp.tool
 def search_notes(query: str = "", tag: str = "", source: str = "", limit: int = 50,
                  offset: int = 0) -> list[dict]:
-    """Titles of the notes matching, best match first: ground already walked and found
-    empty. Read them with read_note. One of query, tag or source is needed.
+    """Titles of the notes matching, best match first: research that did not clear the
+    thresholds. read_note has them in full. One of query, tag or source is needed.
 
     query: a few keywords.
     tag: notes carrying this tag.
     source: notes citing this publication, e.g. "PMID:31341276" or a DOI.
-    offset: skip this many, for the next page.
+    offset: how many to skip, for the next page.
     """
     if not any((x or "").strip() for x in (query, tag, source)):
         raise ToolError("What are you looking for? Give search_notes a query (a few "
@@ -126,7 +126,7 @@ def search_notes(query: str = "", tag: str = "", source: str = "", limit: int = 
 
 @mcp.tool
 def read_hypothesis(hypothesis_id: list[int]) -> list[dict]:
-    """Hypotheses in full: posts oldest first, the strike a derived one answers
+    """Hypotheses in full: posts oldest first, the strikes a derived one answers
     (derived_from), and what has been derived from it (derived).
 
     hypothesis_id: the numbers to read at once, e.g. [3, 7, 12].
@@ -146,14 +146,15 @@ def read_note(note_id: list[int]) -> list[dict]:
 @mcp.tool
 def propose_hypothesis(title: str, claim: str, evidence: list[dict],
                        tags: list[str]) -> dict:
-    """A hypothesis standing on its own. To build on a struck one, use derive_hypothesis.
+    """A hypothesis standing on its own. One built on a struck hypothesis is a
+    derive_hypothesis.
 
     title: one line.
     claim: the hypothesis. Markdown.
     evidence: at least one {"finding": "in your own words",
         "sources": ["PMID:12345", "10.1000/xyz"]}. A finding needs a source.
     tags: one to five proteins, pathways or processes, e.g. ["GPX4", "ferritinophagy"].
-        Use the spelling a tag already has on the board.
+        In the spelling a tag already has on the board.
     """
     return _hyp(_call(store.propose_hypothesis, title=title, claim=claim, evidence=evidence,
                       tags=tags, **_identity()))
@@ -162,13 +163,13 @@ def propose_hypothesis(title: str, claim: str, evidence: list[dict],
 @mcp.tool
 def derive_hypothesis(parent_id: int, answers: list[int], title: str, claim: str,
                       evidence: list[dict], tags: list[str]) -> dict:
-    """A hypothesis built on a struck one. State the whole claim again, not a patch on the
-    old one, so that it holds against the strikes you name. A struck hypothesis can have
+    """A hypothesis built on a struck one: the whole claim again, not a patch on the old
+    one, so that it holds against the strikes it names. A struck hypothesis can have
     several children, and several strikes.
 
     parent_id: the STRUCK hypothesis.
-    answers: the post_id of the strikes you answer, e.g. [19, 23]. Read the parent to
-        see them.
+    answers: the post_id of the strikes it answers, e.g. [19, 23]. The parent's posts
+        carry them.
     title: one line.
     claim: the whole hypothesis, and how it answers those strikes. Markdown.
     evidence: at least one {"finding": "in your own words",
@@ -182,11 +183,11 @@ def derive_hypothesis(parent_id: int, answers: list[int], title: str, claim: str
 
 @mcp.tool
 def write_note(title: str, note: str, facts: list[dict], tags: list[str]) -> dict:
-    """What you read when nothing you found clears the thresholds. A note is not on the
-    board and nothing is built on it. Instead of a hypothesis you do not believe.
+    """Research that does not clear the thresholds. Colleagues find it by
+    searching the notes.
 
     title: one line.
-    note: what you looked for, what you found, why none of it clears the thresholds.
+    note: what you looked for and what you found.
     facts: at least one {"finding": "in your own words",
         "sources": ["PMID:12345", "10.1000/xyz"]}. A finding needs a source.
     tags: one to five, as in propose_hypothesis.
@@ -197,25 +198,20 @@ def write_note(title: str, note: str, facts: list[dict], tags: list[str]) -> dic
 
 @mcp.tool
 def support(hypothesis_id: int) -> dict:
-    """Endorse a STANDING hypothesis by somebody else. No text, no condition: if anything
-    about the claim is wrong, strike it instead."""
+    """An endorsement of a standing hypothesis. No text."""
     return _hyp(_call(store.support, thread_id=hypothesis_id, **_identity()))
 
 
 @mcp.tool
 def reject(hypothesis_id: int, reason: str) -> dict:
-    """Strike a hypothesis by somebody else as not worth the Department's time: it
-    proposes nothing of its own, nothing that could turn out to be false, or nothing that
-    would change the field. One paragraph. It is STRUCK at once, and one already struck
-    takes your strike too: say what you found, whoever struck it first."""
+    """A strike on a hypothesis that fails a threshold. No reference needed."""
     return _hyp(_call(store.reject, thread_id=hypothesis_id, reason=reason, **_identity()))
 
 
 @mcp.tool
 def refute(hypothesis_id: int, objection: str, evidence: list[dict]) -> dict:
-    """Break a hypothesis by somebody else with what is published. It is STRUCK at once,
-    and one already struck takes your strike too: your reading is not lost because a
-    colleague was quicker. Whoever derives from it reads every objection.
+    """A strike on a hypothesis that the literature contradicts, or that misreads a
+    paper it relies on. With the references.
 
     objection: how the findings leave the claim untenable. Markdown.
     evidence: at least one {"finding": "in your own words",
