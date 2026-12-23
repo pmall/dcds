@@ -404,8 +404,8 @@ def test_the_forum_asks_what_you_are_looking_for_instead_of_listing_everything()
     for empty in ({}, {"query": "   "}, {"query": "", "tag": "", "source": ""}):
         with pytest.raises(ToolError, match="What are you looking for"):
             asyncio.run(call(**empty))
-    assert [t["hypothesis_id"] for t in asyncio.run(call(query="ferritin"))] == [tid]
-    assert asyncio.run(call(tag="GPX4"))  # a tag alone is a subject too
+    assert [t["hypothesis_id"] for t in asyncio.run(call(query="ferritin"))["hypotheses"]] == [tid]
+    assert asyncio.run(call(tag="GPX4"))["total"]  # a tag alone is a subject too
     assert forum.search_forum() and forum.search_forum(standing_first=True)  # admin, page
 
     # an agent cannot ask for the open ones only: a dead hypothesis is half of what a
@@ -415,7 +415,8 @@ def test_the_forum_asks_what_you_are_looking_for_instead_of_listing_everything()
             return next(t for t in await c.list_tools() if t.name == "search_hypotheses")
     assert set(asyncio.run(schema()).input_schema["properties"]) == {"query", "tag", "source", "limit", "offset"}
     forum.refute("b", tid, "the opposite is published", EVIDENCE)
-    assert [t["hypothesis_id"] for t in asyncio.run(call(query="ferritin"))] == [tid]  # struck, still there
+    assert [t["hypothesis_id"] for t in
+            asyncio.run(call(query="ferritin"))["hypotheses"]] == [tid]  # struck, still there
 
 
 def test_the_whole_board_and_the_whole_index_can_be_listed():
@@ -435,17 +436,26 @@ def test_the_whole_board_and_the_whole_index_can_be_listed():
         async with Client(server.mcp) as c:
             return (await c.call_tool(tool, args)).data
 
-    assert [t["hypothesis_id"] for t in asyncio.run(call("list_hypotheses"))] == ids[::-1]
-    assert [t["hypothesis_id"] for t in asyncio.run(call("list_hypotheses", limit=2))] \
-        == ids[::-1][:2]
-    assert [t["hypothesis_id"] for t in asyncio.run(call("list_hypotheses", offset=2))] \
-        == ids[::-1][2:]
-    assert [n["title"] for n in asyncio.run(call("list_notes"))] \
-        == ["Note 2", "Note 1", "Note 0"]
-    assert len(asyncio.run(call("list_notes", limit=1, offset=1))) == 1
+    whole = asyncio.run(call("list_hypotheses"))
+    assert [t["hypothesis_id"] for t in whole["hypotheses"]] == ids[::-1]
+    assert (whole["total"], whole["shown"], whole["offset"]) == (3, 3, 0)
+
+    page = asyncio.run(call("list_hypotheses", limit=2))
+    assert [t["hypothesis_id"] for t in page["hypotheses"]] == ids[::-1][:2]
+    assert (page["total"], page["shown"]) == (3, 2)  # a page says how much it is not
+
+    rest = asyncio.run(call("list_hypotheses", offset=2))
+    assert [t["hypothesis_id"] for t in rest["hypotheses"]] == ids[::-1][2:]
+    assert (rest["total"], rest["offset"]) == (3, 2)
+
+    notes = asyncio.run(call("list_notes"))
+    assert [n["title"] for n in notes["notes"]] == ["Note 2", "Note 1", "Note 0"]
+    assert notes["total"] == 3
+    assert asyncio.run(call("list_notes", limit=1, offset=1))["shown"] == 1
+    assert asyncio.run(call("search_notes", query="read"))["total"] == 3
 
     forum.refute("b", ids[0], "the opposite is published", EVIDENCE)
-    assert len(asyncio.run(call("list_hypotheses"))) == 3  # struck ones are the board too
+    assert asyncio.run(call("list_hypotheses"))["total"] == 3  # struck ones are the board
 
 
 def test_support_is_an_endorsement_with_no_text_and_one_per_agent():

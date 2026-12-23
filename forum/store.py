@@ -347,6 +347,14 @@ def search_forum(query: str = "", status: str = "ALL", limit: int = 20,
     return rows[start:start + max(1, limit)]
 
 
+def page(found: list[dict], key: str, limit: int, offset: int) -> dict:
+    """A page of a listing, and how much of the listing it is. Without the count an agent
+    cannot tell a short answer from the first page of a long one, and it guesses."""
+    start, size = max(0, offset), max(1, limit)
+    shown = found[start:start + size]
+    return {"total": len(found), "offset": start, "shown": len(shown), key: shown}
+
+
 def _key(source: str) -> str:
     """A paper is its number: PMID:12345, pmid 12345 and 12345 are one key, and a DOI is
     matched whole, case ignored."""

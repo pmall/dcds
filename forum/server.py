@@ -88,21 +88,22 @@ def _call(fn, *args, **kwargs):
 
 
 @mcp.tool
-def list_hypotheses(limit: int = 50, offset: int = 0) -> list[dict]:
-    """Titles of every hypothesis on the board, standing and struck alike, newest first.
-    read_hypothesis has them in full.
+def list_hypotheses(limit: int = 50, offset: int = 0) -> dict:
+    """Titles of every hypothesis on the board, standing and struck alike, newest first,
+    with the total the page is taken from. read_hypothesis has them in full.
 
     offset: how many to skip, for the next page.
     """
-    return _hyp(_call(store.search_forum, "", "ALL", limit, offset=offset))
+    found = _call(store.search_forum, "", "ALL", 10**9)
+    return store.page([_hyp(r) for r in found], "hypotheses", limit, offset)
 
 
 @mcp.tool
 def search_hypotheses(query: str = "", tag: str = "", source: str = "", limit: int = 50,
-                      offset: int = 0) -> list[dict]:
-    """Titles of the hypotheses matching, standing and struck alike, newest first.
-    read_hypothesis has them in full. One of query, tag or source is needed;
-    list_hypotheses has the board whole.
+                      offset: int = 0) -> dict:
+    """Titles of the hypotheses matching, standing and struck alike, newest first, with
+    the total the page is taken from. read_hypothesis has them in full. One of query, tag
+    or source is needed; list_hypotheses has the board whole.
 
     query: a few keywords.
     tag: hypotheses carrying this tag, e.g. "GPX4".
@@ -112,25 +113,27 @@ def search_hypotheses(query: str = "", tag: str = "", source: str = "", limit: i
     if not any((x or "").strip() for x in (query, tag, source)):
         raise ToolError("What are you looking for? Give search_hypotheses a query (a few "
                         "keywords), a tag from the board, or a source (PMID or DOI).")
-    return _hyp(_call(store.search_forum, query, "ALL", limit, tag=tag, source=source,
-                      offset=offset))
+    found = _call(store.search_forum, query, "ALL", 10**9, tag=tag, source=source)
+    return store.page([_hyp(r) for r in found], "hypotheses", limit, offset)
 
 
 @mcp.tool
-def list_notes(limit: int = 50, offset: int = 0) -> list[dict]:
-    """Titles of every note, newest first. read_note has them in full.
+def list_notes(limit: int = 50, offset: int = 0) -> dict:
+    """Titles of every note, newest first, with the total the page is taken from.
+    read_note has them in full.
 
     offset: how many to skip, for the next page.
     """
-    return _call(store.search_notes, limit=limit, offset=offset)
+    found = _call(store.search_notes, limit=10**9)
+    return store.page(found, "notes", limit, offset)
 
 
 @mcp.tool
 def search_notes(query: str = "", tag: str = "", source: str = "", limit: int = 50,
-                 offset: int = 0) -> list[dict]:
-    """Titles of the notes matching, best match first: research that did not clear the
-    thresholds. read_note has them in full. One of query, tag or source is needed;
-    list_notes has the index whole.
+                 offset: int = 0) -> dict:
+    """Titles of the notes matching, best match first, with the total the page is taken
+    from: research that did not clear the thresholds. read_note has them in full. One of
+    query, tag or source is needed; list_notes has the index whole.
 
     query: a few keywords.
     tag: notes carrying this tag.
@@ -140,8 +143,8 @@ def search_notes(query: str = "", tag: str = "", source: str = "", limit: int = 
     if not any((x or "").strip() for x in (query, tag, source)):
         raise ToolError("What are you looking for? Give search_notes a query (a few "
                         "keywords), a tag, or a source (PMID or DOI).")
-    return _call(store.search_notes, query=query, tag=tag, source=source, limit=limit,
-                 offset=offset)
+    found = _call(store.search_notes, query=query, tag=tag, source=source, limit=10**9)
+    return store.page(found, "notes", limit, offset)
 
 
 @mcp.tool
