@@ -165,9 +165,9 @@ def read_hypothesis(hypothesis_id: list[int]) -> list[dict]:
 
     A hypothesis carries what list_hypotheses gives, and then posts, oldest first: the
     claim, then every strike, each with post_id, author, author_name, body, evidence and
-    kind (claim, refute, reject). derived holds the hypotheses built on this one; a
-    derived one names its parent_id and, in answers, the post_id of the strikes it
-    answers.
+    kind (claim, refute, reject). derived holds the hypotheses built on this one,
+    derived_from the struck one this was built on; a derived one names its parent_id
+    and, in answers, the post_id of the strikes it answers.
 
     hypothesis_id: the numbers to read at once, e.g. [3, 7, 12].
     """
