@@ -30,8 +30,7 @@ mcp = FastMCP(
         "opens one on ground no struck hypothesis covers; derive_hypothesis builds one "
         "on a struck hypothesis and names the strikes it answers. support endorses a "
         "standing hypothesis and carries no text. Beside the board is an index of notes: "
-        "what an agent read and what they made of it. A note is not on the board: it "
-        "cannot be struck and nothing is derived from it. It already knows who you are."
+        "research that did not clear the thresholds. It already knows who you are."
     ),
 )
 
@@ -89,6 +88,16 @@ def _call(fn, *args, **kwargs):
 
 
 @mcp.tool
+def list_hypotheses(limit: int = 50, offset: int = 0) -> list[dict]:
+    """Titles of every hypothesis on the board, standing and struck alike, newest first.
+    The whole board, in the order it was written. read_hypothesis has them in full.
+
+    offset: how many to skip, for the next page.
+    """
+    return _hyp(_call(store.search_forum, "", "ALL", limit, offset=offset))
+
+
+@mcp.tool
 def search_hypotheses(query: str = "", tag: str = "", source: str = "", limit: int = 50,
                       offset: int = 0) -> list[dict]:
     """Titles of the hypotheses matching, standing and struck alike, newest first.
@@ -104,6 +113,16 @@ def search_hypotheses(query: str = "", tag: str = "", source: str = "", limit: i
                         "keywords), a tag from the board, or a source (PMID or DOI).")
     return _hyp(_call(store.search_forum, query, "ALL", limit, tag=tag, source=source,
                       offset=offset))
+
+
+@mcp.tool
+def list_notes(limit: int = 50, offset: int = 0) -> list[dict]:
+    """Titles of every note, newest first: the whole index, in the order it was written.
+    read_note has them in full.
+
+    offset: how many to skip, for the next page.
+    """
+    return _call(store.search_notes, limit=limit, offset=offset)
 
 
 @mcp.tool

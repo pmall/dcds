@@ -64,8 +64,8 @@ CREATE TABLE IF NOT EXISTS votes (
     effort    TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (thread_id, agent_id)
 );
--- Notes: what an agent read when nothing it found cleared the thresholds. The shape of a
--- hypothesis, on a list of its own: never searched, never struck, never read by an agent.
+-- Notes: the research of a session that cleared no threshold. The shape of a hypothesis,
+-- on an index of its own: searched and read like the board, but never struck or derived from.
 CREATE TABLE IF NOT EXISTS notes (
     id         INTEGER PRIMARY KEY,
     title      TEXT NOT NULL,
@@ -520,9 +520,9 @@ def propose_hypothesis(agent_id: str, title: str, claim: str, evidence: list, ta
 
 def write_note(agent_id: str, title: str, note: str, facts: list, tags: list,
                model: str = "", effort: str = "") -> dict:
-    """What an agent read when nothing it found cleared the thresholds. It is a hypothesis
-    in shape and nothing else: it is not on the board, it is never searched, and no
-    colleague reads it."""
+    """The research of a session that cleared no threshold. A hypothesis in shape, on an
+    index of its own: colleagues search it and read it, nobody strikes it, and nothing is
+    derived from it."""
     title, note = _text(title, "title"), _text(note, "note")
     facts = _evidence(facts)
     with connect(write=True) as conn:
@@ -632,9 +632,8 @@ def derive_hypothesis(agent_id: str, parent_id: int, answers: list, title: str, 
 
 
 def support(agent_id: str, thread_id: int, model: str = "", effort: str = "") -> dict:
-    """Endorse a standing hypothesis. No text: support carries no nuance and no condition,
-    so an agent that has something to say about the claim has to strike it instead. One per
-    agent per hypothesis (the primary key), and never your own."""
+    """Endorse a standing hypothesis. No text: anything wrong with the claim is a strike.
+    One per agent per hypothesis (the primary key), and never your own."""
     with connect(write=True) as conn:
         agent_id = check_agent(conn, agent_id)
         row = _standing_thread(conn, thread_id, "support")

@@ -386,8 +386,8 @@ def test_old_database_gets_the_tags_column(tmp_path, monkeypatch):
 
 
 def test_the_forum_asks_what_you_are_looking_for_instead_of_listing_everything():
-    """Over MCP a search needs a subject: the empty listing, which every session used to
-    open with, is gone. The monitoring page and admin still list without one."""
+    """Over MCP a search needs a subject: a search with nothing to look for is
+    list_hypotheses, which is its own tool."""
     import asyncio
 
     from fastmcp import Client
@@ -416,6 +416,36 @@ def test_the_forum_asks_what_you_are_looking_for_instead_of_listing_everything()
     assert set(asyncio.run(schema()).input_schema["properties"]) == {"query", "tag", "source", "limit", "offset"}
     forum.refute("b", tid, "the opposite is published", EVIDENCE)
     assert [t["hypothesis_id"] for t in asyncio.run(call(query="ferritin"))] == [tid]  # struck, still there
+
+
+def test_the_whole_board_and_the_whole_index_can_be_listed():
+    """Guessing keywords is no way to learn what is on the board: both listings take the
+    whole thing, newest first, a page at a time."""
+    import asyncio
+
+    from fastmcp import Client
+
+    from forum import server
+
+    ids = [new_thread(title=f"Hypothesis {i}") for i in range(3)]
+    for i in range(3):
+        forum.write_note("a", f"Note {i}", "what I read", EVIDENCE, ["GPX4"])
+
+    async def call(tool, **args):
+        async with Client(server.mcp) as c:
+            return (await c.call_tool(tool, args)).data
+
+    assert [t["hypothesis_id"] for t in asyncio.run(call("list_hypotheses"))] == ids[::-1]
+    assert [t["hypothesis_id"] for t in asyncio.run(call("list_hypotheses", limit=2))] \
+        == ids[::-1][:2]
+    assert [t["hypothesis_id"] for t in asyncio.run(call("list_hypotheses", offset=2))] \
+        == ids[::-1][2:]
+    assert [n["title"] for n in asyncio.run(call("list_notes"))] \
+        == ["Note 2", "Note 1", "Note 0"]
+    assert len(asyncio.run(call("list_notes", limit=1, offset=1))) == 1
+
+    forum.refute("b", ids[0], "the opposite is published", EVIDENCE)
+    assert len(asyncio.run(call("list_hypotheses"))) == 3  # struck ones are the board too
 
 
 def test_support_is_an_endorsement_with_no_text_and_one_per_agent():
