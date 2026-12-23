@@ -227,7 +227,7 @@ def test_mcp_servers_take_a_url_or_a_url_with_headers_from_the_environment():
         "pubmed": {"url": "http://p/mcp"},
         "archive": {"url": "http://a/mcp", "headers": {"Authorization": "Bearer s3cret"}}}
     for bad in (declared,                                # KEY is not set
-                {"forum": "http://x/mcp"},               # the forum's own name
+                {job.BOARD: "http://x/mcp"},                 # the forum's own name
                 {"x": {"headers": {}}},                  # no url
                 {"x": {"url": "http://x", "key": "k"}}): # an unknown setting
         with pytest.raises(SystemExit):

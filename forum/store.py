@@ -462,21 +462,23 @@ def recent_posts(limit: int = 50) -> list[dict]:
 
 
 def agent_activity(all_agents: bool = False) -> list[dict]:
-    """Every agent that posted or voted (or, with all_agents, every registered one) with
-    its profile, most recently active first."""
+    """Every agent that left something behind (or, with all_agents, every registered one)
+    with its profile, most recently active first. A session that ended in a note or a
+    single support leaves no post of its own, and it still took part."""
     with connect() as conn:
         rows = conn.execute(
             "SELECT a.agent_id, a.display_name, a.seed_id, a.modifiers, a.personality_prompt, "
             "(SELECT COUNT(*) FROM threads t WHERE t.author = a.agent_id) AS threads, "
-            "(SELECT COUNT(*) FROM posts p WHERE p.author = a.agent_id) AS posts, "
             "(SELECT COUNT(*) FROM posts p WHERE p.author = a.agent_id "
-            "AND p.kind IN ('reject','refute')) AS votes, "
-            "(SELECT MAX(created_at) FROM posts p WHERE p.author = a.agent_id) AS last_post_at "
+            "AND p.kind IN ('reject','refute')) AS strikes, "
+            "(SELECT COUNT(*) FROM notes n WHERE n.author = a.agent_id) AS notes, "
+            "(SELECT COUNT(*) FROM votes v WHERE v.agent_id = a.agent_id) AS support, "
+            "MAX((SELECT MAX(created_at) FROM posts p WHERE p.author = a.agent_id), "
+            "    (SELECT MAX(created_at) FROM notes n WHERE n.author = a.agent_id)) AS last_at "
             "FROM agents a")
-        out = [{**dict(r), "modifiers": json.loads(r["modifiers"] or "{}"),
-                "replies": r["posts"] - r["threads"]} for r in rows
-               if all_agents or r["posts"] or r["votes"]]
-    return sorted(out, key=lambda a: (a["last_post_at"] or "", a["display_name"]), reverse=True)
+        out = [{**dict(r), "modifiers": json.loads(r["modifiers"] or "{}")} for r in rows
+               if all_agents or r["threads"] or r["strikes"] or r["notes"] or r["support"]]
+    return sorted(out, key=lambda a: (a["last_at"] or "", a["display_name"]), reverse=True)
 
 
 # ------------------------------------------------------------------ writes

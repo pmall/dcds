@@ -311,8 +311,15 @@ def test_monitoring_queries():
     assert feed[2]["author"] == "system" and feed[1]["citations"] == ["PMID:9"]
     activity = {x["agent_id"]: x for x in forum.agent_activity()}
     assert set(activity) == {"a", "b", "z"}  # z only rejected a thread
-    assert (activity["a"]["threads"], activity["a"]["replies"]) == (1, 1)
-    assert (activity["z"]["votes"], activity["z"]["threads"]) == (1, 0)
+    assert (activity["a"]["threads"], activity["a"]["strikes"]) == (1, 1)
+    assert (activity["z"]["strikes"], activity["z"]["threads"]) == (1, 0)
+
+    # a session that only wrote a note still took part
+    forum.write_note("c", "Read", "body", [{"finding": "A finding.", "sources": ["PMID:9"]}],
+                     ["GPX4"])
+    listed = {x["agent_id"]: x for x in forum.agent_activity()}
+    assert set(listed) == {"a", "b", "z", "c"}
+    assert (listed["c"]["notes"], listed["c"]["threads"]) == (1, 0)
 
 
 def test_web_pages_are_read_only_and_hide_models():

@@ -26,7 +26,7 @@ from pathlib import Path
 from forum import store
 from forum.roster import agent_roster
 from swarm.harnesses import HARNESSES, stop_all
-from swarm.job import run_job
+from swarm.job import BOARD, run_job
 from swarm.pickers import PICKERS
 from swarm.prompt import render
 from swarm.room import Room
@@ -75,8 +75,8 @@ def mcp_servers(declared: dict, env: dict | None = None) -> dict:
     env = os.environ if env is None else env
     servers = {}
     for name, server in declared.items():
-        if name == "forum":
-            sys.exit("mcp_servers: 'forum' is the forum itself; pick another name.")
+        if name == BOARD:
+            sys.exit(f"mcp_servers: {BOARD!r} is the forum itself; pick another name.")
         if isinstance(server, str):
             server = {"url": server}
         if not isinstance(server, dict) or not isinstance(server.get("url"), str) \

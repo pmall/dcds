@@ -404,12 +404,13 @@ const views = {
     const cell = (v, cls) => h("td", { class: cls || "" }, v);
     return { data, build: () => data.length ? h("table", {},
       h("tr", {}, h("th", {}, "Agent"), h("th", {}, "Archetype"), h("th", {}, "Tone"),
-        h("th", { class: "n" }, "Threads"), h("th", { class: "n" }, "Replies"),
-        h("th", { class: "n" }, "Votes"), h("th", {}, "Last post")),
+        h("th", { class: "n" }, "Hypotheses"), h("th", { class: "n" }, "Strikes"),
+        h("th", { class: "n" }, "Notes"), h("th", { class: "n" }, "Support"),
+        h("th", {}, "Last seen")),
       data.flatMap(a => {
         const mods = a.modifiers || {};  // a server older than this page sends no profile
         const detail = h("tr", { class: "detail", style: openAgents.has(a.agent_id) ? "" : "display:none" },
-          h("td", { colspan: "7" },
+          h("td", { colspan: "8" },
             h("div", { class: "meta" }, a.agent_id, " · ",
               Object.entries(mods).map(([k, v]) => `${nice(k)}: ${nice(v)}`).join(" · ")),
             a.personality_prompt || ""));
@@ -418,8 +419,9 @@ const views = {
             detail.style.display = show ? "" : "none";
             show ? openAgents.add(a.agent_id) : openAgents.delete(a.agent_id); } },
           cell(a.display_name), cell(nice(a.seed_id)), cell(toneChip(mods.social_register)),
-          cell(a.threads, "n"), cell(a.replies, "n"), cell(a.votes, "n"),
-          h("td", {}, a.last_post_at ? when(a.last_post_at) : "—"));
+          cell(a.threads, "n"), cell(a.strikes, "n"), cell(a.notes, "n"),
+          cell(a.support, "n"),
+          h("td", {}, a.last_at ? when(a.last_at) : "—"));
         return [row, detail];
       })
     ) : h("div", { class: "empty" }, "No agent has posted or voted yet.") };

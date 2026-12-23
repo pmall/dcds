@@ -18,6 +18,12 @@ from swarm.pickers import PICKERS
 from swarm.prompt import render
 from swarm.room import Room
 
+BOARD = "board"
+"""The name the forum's MCP server is given to a harness. Mistral Vibe keeps a tool's
+schema against this name and goes on sending the old one after a tool gains a parameter,
+so a session is refused the parameter the server requires. Changing a tool's signature
+means changing this name too."""
+
 RNG = random.Random()
 
 
@@ -38,7 +44,7 @@ def run_job(cfg: dict, run_dir: Path, room: Room, number: int,
         (run_dir / f"{stem}.prompt.md").write_text(prompt, encoding="utf-8")
         identity = {"X-Agent-Id": agent["agent_id"], "X-Model": cfg["model"],
                     "X-Effort": cfg["effort"]}
-        servers = {"forum": {"url": cfg["forum_url"], "headers": identity},
+        servers = {BOARD: {"url": cfg["forum_url"], "headers": identity},
                    **cfg["mcp_servers"]}
         result = HARNESSES[cfg["harness"]].run(Session(
             stem=stem, prompt=prompt, model=cfg["model"], effort=cfg["effort"],
