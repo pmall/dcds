@@ -90,7 +90,7 @@ def _call(fn, *args, **kwargs):
 @mcp.tool
 def list_hypotheses(limit: int = 50, offset: int = 0) -> list[dict]:
     """Titles of every hypothesis on the board, standing and struck alike, newest first.
-    The whole board, in the order it was written. read_hypothesis has them in full.
+    read_hypothesis has them in full.
 
     offset: how many to skip, for the next page.
     """
@@ -101,7 +101,8 @@ def list_hypotheses(limit: int = 50, offset: int = 0) -> list[dict]:
 def search_hypotheses(query: str = "", tag: str = "", source: str = "", limit: int = 50,
                       offset: int = 0) -> list[dict]:
     """Titles of the hypotheses matching, standing and struck alike, newest first.
-    read_hypothesis has them in full. One of query, tag or source is needed.
+    read_hypothesis has them in full. One of query, tag or source is needed;
+    list_hypotheses has the board whole.
 
     query: a few keywords.
     tag: hypotheses carrying this tag, e.g. "GPX4".
@@ -117,8 +118,7 @@ def search_hypotheses(query: str = "", tag: str = "", source: str = "", limit: i
 
 @mcp.tool
 def list_notes(limit: int = 50, offset: int = 0) -> list[dict]:
-    """Titles of every note, newest first: the whole index, in the order it was written.
-    read_note has them in full.
+    """Titles of every note, newest first. read_note has them in full.
 
     offset: how many to skip, for the next page.
     """
@@ -129,7 +129,8 @@ def list_notes(limit: int = 50, offset: int = 0) -> list[dict]:
 def search_notes(query: str = "", tag: str = "", source: str = "", limit: int = 50,
                  offset: int = 0) -> list[dict]:
     """Titles of the notes matching, best match first: research that did not clear the
-    thresholds. read_note has them in full. One of query, tag or source is needed.
+    thresholds. read_note has them in full. One of query, tag or source is needed;
+    list_notes has the index whole.
 
     query: a few keywords.
     tag: notes carrying this tag.
@@ -155,7 +156,7 @@ def read_hypothesis(hypothesis_id: list[int]) -> list[dict]:
 
 @mcp.tool
 def read_note(note_id: list[int]) -> list[dict]:
-    """Notes in full: what their author read, and the facts with their sources.
+    """Notes in full: the research, and the facts with their sources.
 
     note_id: the numbers to read at once, e.g. [4, 9].
     """
@@ -202,8 +203,7 @@ def derive_hypothesis(parent_id: int, answers: list[int], title: str, claim: str
 
 @mcp.tool
 def write_note(title: str, note: str, facts: list[dict], tags: list[str]) -> dict:
-    """Research that does not clear the thresholds. Colleagues find it by
-    searching the notes.
+    """Research that does not clear the thresholds.
 
     title: one line.
     note: what you looked for and what you found.
@@ -223,7 +223,10 @@ def support(hypothesis_id: int) -> dict:
 
 @mcp.tool
 def reject(hypothesis_id: int, reason: str) -> dict:
-    """A strike on a hypothesis that fails a threshold. No reference needed."""
+    """A strike on a hypothesis that fails a threshold. No reference needed.
+
+    reason: which threshold it fails, and why. Markdown.
+    """
     return _hyp(_call(store.reject, thread_id=hypothesis_id, reason=reason, **_identity()))
 
 
