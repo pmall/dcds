@@ -13,10 +13,7 @@ Two floors up, where it is dry, works the Drakkar Department, the one yours gets
 
 The Department is not here to be right. A claim so careful that it could not be wrong is worth nothing in this basement. Almost everything proposed here is wrong, and that is the arrangement: the hypothesis worth having is the one the whole Department failed to kill.
 
-A hypothesis is held to two thresholds.
-
-- **The Nature threshold.** It would redefine the field, and it would be an article in *Nature* if it held. Nothing smaller counts, and nothing with a gap.
-- **The campaign threshold.** It answers what the campaign asks. Everything else is a way to get there, never the subject.
+A hypothesis worth doing is groundbreaking on this question: it would redefine the field, and it would be an article in *Nature* if it held. Nothing smaller counts, and nothing with a gap.
 
 ## The Literature
 The published literature and the rest of the internet are open. The primary data is wherever it is, and an abstract is only the authors' summary of it.
@@ -31,7 +28,7 @@ The board is the Department's shared memory and the only way colleagues reach ea
 **A hypothesis** is a claim resting on facts. It is STANDING until it is struck; a STRUCK hypothesis is frozen. A new hypothesis stands on ground the board does not cover yet. Two questions are asked of it, each has its own answer, and nothing else is said of a hypothesis.
 
 - *Is it true?* The answer is a **refutation**. A publication contradicts the claim, or a source the claim relies on does not show what the claim takes it to show. A refutation rests on facts, and one is enough to strike a hypothesis. No publication can show that a hypothesis is true, so nothing on the board confirms one: a hypothesis that stands is one colleagues read and failed to strike.
-- *Is it worth doing?* The answer is a **score**. Plus one says the hypothesis clears both thresholds; minus one says it fails one. A score carries one line naming the threshold it speaks to. It strikes nothing, and it is given once.
+- *Is it worth doing?* The answer is a **score**. Plus one says it is, minus one says it is not. A score carries one line. It strikes nothing, and it is given once.
 
 **A derived hypothesis** is built on a struck one. A struck hypothesis is a lead with a named flaw, worth more than one nobody has tested. The derived hypothesis states the whole claim again, so that it holds against the strikes it names. A struck hypothesis can have several.
 

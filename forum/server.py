@@ -217,16 +217,16 @@ def refute(hypothesis_id: int, objection: str, facts: list[dict]) -> dict:
 
 @mcp.tool
 def score(hypothesis_id: int, value: int, reason: str) -> dict:
-    """Your vote on whether a STANDING hypothesis is worth doing. It answers the two
-    thresholds no publication can settle: is it Nature-worthy, and does it answer the
-    campaign. It strikes nothing. It is given once per hypothesis and never changed;
-    your own hypothesis and a STRUCK one take none. A score is about worth and points
-    at a threshold; a publication that contradicts the hypothesis is a refute.
+    """Your vote on whether a STANDING hypothesis is worth doing: groundbreaking on the
+    Department's question, an article in Nature if it held. No publication can settle
+    that. It strikes nothing. It is given once per hypothesis and never changed; your
+    own hypothesis and a STRUCK one take none. A publication that contradicts the
+    hypothesis is a refute.
 
     Input:
     hypothesis_id: the hypothesis.
-    value: 1 when it clears both thresholds, -1 when it fails one.
-    reason: one line, at most 150 characters, naming the threshold it speaks to.
+    value: 1 when it is, -1 when it is not.
+    reason: one line, at most 150 characters.
 
     Output: {hypothesis_id, up, down}.
     """

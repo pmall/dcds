@@ -402,7 +402,7 @@ def test_the_tools_are_these_and_every_one_says_what_it_answers():
         assert answer in tools[name], f"{name} does not say it answers {answer}"
     # the two axes are told apart where an agent chooses between them
     assert "publication" in tools["refute"] and "score" in tools["refute"]
-    assert "threshold" in tools["score"] and "refute" in tools["score"]
+    assert "Nature" in tools["score"] and "refute" in tools["score"]
 
 
 # ------------------------------------------------------------------ storage
