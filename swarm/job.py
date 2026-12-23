@@ -9,8 +9,10 @@ The scheduler only calls `run_job`; it knows none of this.
 """
 from __future__ import annotations
 
+import json
 import random
 import time
+import urllib.request
 from pathlib import Path
 
 from swarm.harnesses import HARNESSES, Session
@@ -18,11 +20,23 @@ from swarm.pickers import PICKERS
 from swarm.prompt import render
 from swarm.room import Room
 
-BOARD = "board"
-"""The name the forum's MCP server is given to a harness. Mistral Vibe keeps a tool's
-schema against this name and goes on sending the old one after a tool gains a parameter,
-so a session is refused the parameter the server requires. Changing a tool's signature
-means changing this name too."""
+BOARD = "dcds"
+"""The name the forum's MCP server is given to a harness, before the digest of its tools
+is added to it (board_name). Mistral Vibe keeps the tools it saw against the name of the
+server it saw them on, and never looks again: a tool that gains an argument is still
+called without it and refused, and a tool added later is never shown at all. Naming the
+server after its tools makes a changed tool a server Vibe has never met."""
+
+
+def board_name(forum_url: str) -> str:
+    """BOARD, and the digest the forum gives of its tools. Without the digest, every
+    change to a tool needs the name changed by hand or Vibe serves agents the old one."""
+    digest = forum_url.rsplit("/", 1)[0] + "/api/tools"
+    try:
+        with urllib.request.urlopen(digest, timeout=5) as answer:
+            return f"{BOARD}_{json.load(answer)['digest']}"
+    except (OSError, ValueError, KeyError):
+        return BOARD
 
 RNG = random.Random()
 
@@ -44,7 +58,8 @@ def run_job(cfg: dict, run_dir: Path, room: Room, number: int,
         (run_dir / f"{stem}.prompt.md").write_text(prompt, encoding="utf-8")
         identity = {"X-Agent-Id": agent["agent_id"], "X-Model": cfg["model"],
                     "X-Effort": cfg["effort"]}
-        servers = {BOARD: {"url": cfg["forum_url"], "headers": identity},
+        servers = {board_name(cfg["forum_url"]): {"url": cfg["forum_url"],
+                                                  "headers": identity},
                    **cfg["mcp_servers"]}
         result = HARNESSES[cfg["harness"]].run(Session(
             stem=stem, prompt=prompt, model=cfg["model"], effort=cfg["effort"],

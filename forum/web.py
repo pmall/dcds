@@ -14,6 +14,8 @@ Nothing here writes, and nothing shows model or effort. There is no authenticati
 keep FORUM_HOST on 127.0.0.1.
 """
 import asyncio
+import hashlib
+import json
 import sqlite3
 import threading
 from pathlib import Path
@@ -71,6 +73,21 @@ def register(mcp) -> None:
     @mcp.custom_route("/", methods=["GET"])
     async def page(request: Request) -> HTMLResponse:
         return HTMLResponse(PAGE.read_text(encoding="utf-8"))  # read per request: no restart
+
+    @mcp.custom_route("/api/tools", methods=["GET"])
+    async def tools(request: Request) -> JSONResponse:
+        """A digest of the tools as they stand: their names, their descriptions and the
+        arguments they take. Mistral Vibe keeps the tools it saw against the name its
+        server was given and never looks again, so the swarm names the server after this
+        digest and a changed tool is a server Vibe has never met (swarm/job.py)."""
+        listed = sorted((t.name, t.description or "",
+                         json.dumps(getattr(t, "inputSchema", None)
+                                    or getattr(t, "parameters", None), sort_keys=True,
+                                    default=str))
+                        for t in await mcp.list_tools())
+        digest = hashlib.sha256(repr(listed).encode()).hexdigest()[:8]
+        return JSONResponse({"digest": digest, "tools": [name for name, _, _ in listed]},
+                            headers={"Cache-Control": "no-store"})
 
     @mcp.custom_route("/api/stats", methods=["GET"])
     async def stats(request: Request) -> JSONResponse:

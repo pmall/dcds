@@ -5,7 +5,7 @@ variant, or '' for none."""
 import json
 import re
 
-from swarm.harnesses.base import Harness, Session
+from swarm.harnesses.base import Harness, Session, plain
 
 
 class OpenCodeHarness(Harness):
@@ -45,11 +45,11 @@ class OpenCodeHarness(Harness):
                 # tools.forum.reply(...); count them from the code (a call in a loop counts once).
                 nested = re.findall(rf"\btools(?:\.|\[[\"'])({servers})(?:[\"']\])?\.(\w+)\(",
                                     code) if tool == "execute" and servers else []
-                names = [f"{server}__{name}" for server, name in nested] or [tool]
+                names = [f"{plain(server)}__{name}" for server, name in nested] or [tool]
                 for name in names:
                     if "_" in name and "__" not in name:  # a direct call: forum_reply
                         server, _, rest = name.partition("_")
-                        name = f"{server}__{rest}" if server in s.mcp_servers else name
+                        name = f"{plain(server)}__{rest}" if server in s.mcp_servers else name
                     calls[name] = calls.get(name, 0) + 1
         return {"ok": error is None and reason == "stop", "turns": steps, "cost_usd": cost,
                 "tool_calls": calls, "error": error}

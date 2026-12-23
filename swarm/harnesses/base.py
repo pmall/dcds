@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -81,6 +82,12 @@ class Harness:
 
 _RUNNING: set[subprocess.Popen] = set()
 _LOCK = threading.Lock()
+
+
+def plain(server: str) -> str:
+    """A server's name without the digest the swarm adds to it (swarm/job.py), so that a
+    run's tool counts carry the same names whatever the tools were when it ran."""
+    return re.sub(r"_[0-9a-f]{8}$", "", server)
 
 
 def _kill(proc: subprocess.Popen) -> None:

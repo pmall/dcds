@@ -5,7 +5,7 @@ model's own. What it prints has the tool calls; how the session ended and what i
 in the export.json it writes on exit."""
 import json
 
-from swarm.harnesses.base import Harness, Session
+from swarm.harnesses.base import Harness, Session, plain
 
 
 class VibeHarness(Harness):
@@ -31,7 +31,7 @@ class VibeHarness(Harness):
             name = str((event.get("detail") or {}).get("toolName", "?"))
             if name.startswith("mcp_") and "." in name:  # mcp_forum.reply
                 server, _, tool = name.removeprefix("mcp_").partition(".")
-                name = f"{server}__{tool}"
+                name = f"{plain(server)}__{tool}"
             calls[name] = calls.get(name, 0) + 1
         try:
             export = json.loads((s.run_dir / s.stem / "export" / "export.json")

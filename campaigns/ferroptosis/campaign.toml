@@ -8,8 +8,8 @@ slogan = "May the bad hypotheses rust."
 forum_db = "forum-20.db"        # this campaign's forum (not tracked by git)
 roster = "classic"              # the original roster, no reviewer bias
 
-sessions = 20                  # agent sessions one `run` starts in total
-parallel = 10                  # sessions running at the same time, at most
+sessions = 1                   # agent sessions one `run` starts in total
+parallel = 1                   # sessions running at the same time, at most
 start_delay = 60               # least seconds between two starts
 
 harness = "vibe"
