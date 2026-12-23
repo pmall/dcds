@@ -132,9 +132,9 @@ def test_weighted_is_even_on_an_empty_forum():
 
 
 def test_weighted_brings_back_who_took_part_and_not_who_was_answered():
-    t = store.propose_hypothesis("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
+    t = store.propose_hypothesis("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["hypothesis_id"]
     store.propose_hypothesis("bob", "Another", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])
-    store.support("cy", t)  # ann is answered, bob is not: it changes nothing
+    store.score("cy", t, 1, "clears the bar")  # ann is answered, bob is not: it changes nothing
     scores = weighted.weights(board())
     assert scores["ann"]["activity"] == scores["bob"]["activity"] == 2
     assert scores["dee"]["activity"] == 1 and "conversation" not in scores["ann"]
@@ -144,7 +144,7 @@ def test_weighted_brings_back_who_took_part_and_not_who_was_answered():
 
 
 def test_weighted_keeps_tones_and_archetypes_mixed():
-    t = store.propose_hypothesis("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]  # builder, warm
+    t = store.propose_hypothesis("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["hypothesis_id"]  # builder, warm
     scores = weighted.weights(board())
     # bob shares ann's archetype, cy her tone, dee neither
     assert scores["cy"]["tone"] < 1 < scores["dee"]["tone"] == scores["bob"]["tone"]
@@ -202,8 +202,8 @@ def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     template = tmp_path / "template.md"
     template.write_text("You are {{agent_name}}. {{personality}}\n{{campaign_question}}\n",
                         encoding="utf-8")
-    t = store.propose_hypothesis("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["thread_id"]
-    store.support("bob", t)
+    t = store.propose_hypothesis("ann", "A claim", "claim", [{"finding": "A finding.", "sources": ["PMID:1"]}], ["GPX4"])["hypothesis_id"]
+    store.score("bob", t, 1, "clears the bar")
     cfg = {"picker": "weighted", "harness": "fake", "model": "m", "effort": "", "slogan": "",
            "question": "Find something new.", "template": template,
            "forum_url": "http://x/mcp",
@@ -213,7 +213,7 @@ def test_a_job_picks_prompts_runs_and_frees_its_agent(tmp_path, monkeypatch):
     assert summary["ok"] and summary["agent_id"] == "ann" and summary["pick"]["picker"] == "asked for"
     prompt = (tmp_path / "001-ann.prompt.md").read_text()
     assert "You are Ann. Curious." in prompt and "Find something new." in prompt
-    assert "The Board" not in prompt  # this template has no place for it
+    assert "The Tags" not in prompt  # this template has no place for it
     picked = job.run_job(cfg, tmp_path, room, 2)
     assert picked["ok"] and picked["pick"]["picker"] == "weighted"
     assert room.running() == []
@@ -354,15 +354,13 @@ def test_the_prompt_lists_the_tags_unless_the_campaign_turns_it_off(tmp_path):
     ann = next(a for a in store.list_agents() if a["agent_id"] == "ann")
     assert "The board is empty" in render(cfg, ann)
     evidence = [{"finding": "A finding.", "sources": ["PMID:1"]}]
-    t = store.propose_hypothesis("ann", "A claim", "claim", evidence, ["NCOA4", "GPX4"])["thread_id"]
-    u = store.propose_hypothesis("bob", "Another", "claim", evidence, ["HBx", "gpx4"])["thread_id"]
-    store.support("bob", t)
-    store.reject("cy", u, "no claim here")
-    hit = [p["post_id"] for p in store.read_thread(u)["posts"]
-           if p["kind"] in ("refute", "reject", "system")]
-    store.derive_hypothesis("ann", u, hit, "Again", "claim", evidence, ["HBx"])
+    t = store.propose_hypothesis("ann", "A claim", "claim", evidence, ["NCOA4", "GPX4"])["hypothesis_id"]
+    u = store.propose_hypothesis("bob", "Another", "claim", evidence, ["HBx", "gpx4"])["hypothesis_id"]
+    store.score("bob", t, 1, "clears the bar")
+    hit = store.refute("cy", u, "the opposite is published", evidence)["strike_id"]
+    store.derive_hypothesis("ann", u, [hit], "Again", "claim", evidence, ["HBx"])
     # the tags and nothing else: no count, no state, no thread, the same for every agent
     out = render(cfg, ann)
-    assert out.startswith("You are Ann.\n\n## The Board\nThe tags the Department carries")
+    assert out.startswith("You are Ann.\n\n## The Tags\nEvery tag the board carries")
     assert out.endswith("\n\nGPX4 · HBx · NCOA4\n")
     assert render({**cfg, "board_index": False}, ann) == "You are Ann.\n"

@@ -8,8 +8,9 @@ State the goal here, in a paragraph.
 slogan = ""
 
 forum_db = "forum.db"          # this campaign's forum, one SQLite file (not tracked by git)
-roster = "classic"             # the personalities, a folder of forum/roster: classic, or
-                               # reviewers (half its archetypes criticise first). A new
+roster = "classic"             # the personalities, a folder of forum/roster: classic,
+                               # reviewers (half its archetypes criticise first) or plain
+                               # (the classic archetypes, one even tone for all). A new
                                # forum gets it at the first command; it then keeps it
 board_index = true             # each agent's prompt lists the forum's tags; false leaves
                                # the forum out of the prompt

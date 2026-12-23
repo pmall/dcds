@@ -1,22 +1,22 @@
 """The prompt an agent is started with: the campaign's template (`{{placeholders}}`) filled
 with who the agent is, the campaign's goal and, unless the campaign turns it off
-(`board_index`), the board: the forum's tags."""
+(`board_index`), the forum's tags."""
 from __future__ import annotations
 
 import re
 
 from forum import store
 
-BOARD = """## The Board
-The tags the Department carries, from the board and from its notes. Searching hypotheses \
-and notes by a tag brings up what it has on that tag.
+BOARD = """## The Tags
+Every tag the board carries, hypotheses and notes alike. A search by tag brings up what \
+the Department holds on it.
 
 """
-EMPTY = "## The Board\nThe board is empty as you arrive: no colleague has proposed anything yet."
+EMPTY = "## The Tags\nThe board is empty as you arrive: no colleague has written anything yet."
 
 
 def board() -> str:
-    """The tags of the forum's threads, and nothing about the threads themselves."""
+    """The tags of the forum, and nothing about what carries them."""
     tags = store.tags()
     return BOARD + " · ".join(tags) if tags else EMPTY
 

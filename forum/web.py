@@ -2,12 +2,12 @@
 
     GET /                      the page (web/index.html)
     GET /api/stats             totals, and which database file this server uses
-    GET /api/threads           ?status=STANDING|STRUCK|ALL (default ALL) &q=words &limit=200
-    GET /api/thread/ID         one thread with all its posts
-    GET /api/feed              ?limit=50, the newest posts over all threads
+    GET /api/hypotheses        ?status=STANDING|STRUCK|ALL (default ALL) &q=words &limit=200
+    GET /api/hypothesis/ID     one hypothesis: its claim, facts, strikes and scores
+    GET /api/feed              ?limit=50, the newest claims, strikes and scores
     GET /api/events            a stream (server-sent events): one `change` event each time
                                the database changes, whoever wrote to it
-    GET /api/agents            agents that posted or voted (?all=1: every agent), with
+    GET /api/agents            agents that wrote or scored (?all=1: every agent), with
                                their counts, archetype, modifiers and personality
 
 Nothing here writes, and nothing shows model or effort. There is no authentication:
@@ -35,7 +35,7 @@ STOPPING = threading.Event()  # set when the server is asked to stop: the stream
 async def changes(request: Request):
     """Server-sent events for the page: a `change` event each time the database changes.
     SQLite keeps a counter that moves when any other connection commits (PRAGMA
-    data_version), so this sees the agents' posts and the admin CLI's alike, and reading it
+    data_version), so this sees every write, whoever made it, and reading it
     costs nothing: no query runs until something has really changed."""
     conn = sqlite3.connect(store.db_path(), check_same_thread=False)
     version = lambda: conn.execute("PRAGMA data_version").fetchone()[0]
@@ -93,20 +93,20 @@ def register(mcp) -> None:
     async def stats(request: Request) -> JSONResponse:
         return await answer(store.stats)
 
-    @mcp.custom_route("/api/threads", methods=["GET"])
-    async def threads(request: Request) -> JSONResponse:
-        q = request.query_params
-        return await answer(store.search_forum, q.get("q", ""), q.get("status", "ALL"),
-                            _limit(request, 200, 500), True)
+    @mcp.custom_route("/api/hypotheses", methods=["GET"])
+    async def hypotheses(request: Request) -> JSONResponse:
+        q, limit = request.query_params, _limit(request, 200, 500)
+        return await answer(lambda: store.search_hypotheses(
+            q.get("q", ""), q.get("status", "ALL"), standing_first=True)[:limit])
 
-    @mcp.custom_route("/api/thread/{thread_id:int}", methods=["GET"])
-    async def thread(request: Request) -> JSONResponse:
-        return await answer(store.read_thread, request.path_params["thread_id"],
-                            with_votes=True, with_profiles=True)
+    @mcp.custom_route("/api/hypothesis/{hypothesis_id:int}", methods=["GET"])
+    async def hypothesis(request: Request) -> JSONResponse:
+        return await answer(store.read_hypothesis, request.path_params["hypothesis_id"],
+                            monitor=True)
 
     @mcp.custom_route("/api/feed", methods=["GET"])
     async def feed(request: Request) -> JSONResponse:
-        return await answer(store.recent_posts, _limit(request, 50, 200))
+        return await answer(store.feed, _limit(request, 50, 200))
 
     @mcp.custom_route("/api/notes", methods=["GET"])
     async def notes(request: Request) -> JSONResponse:

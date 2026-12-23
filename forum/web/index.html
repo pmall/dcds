@@ -36,15 +36,16 @@ nav a.on { color:var(--fg); border-color:var(--accent); }
 .row { display:grid; grid-template-columns:48px 1fr; gap:12px; align-items:center;
        background:var(--card); border:1px solid var(--line); border-radius:8px;
        padding:10px 12px; margin-bottom:8px; }
-.chip.kind-reject, .chip.kind-refute { border-color:var(--bad); color:var(--bad); }
-.score.neg { color:var(--sys); }          /* wounded: one strike, still open */
+.chip.kind-refute { border-color:var(--bad); color:var(--bad); }
 .score.dead { color:var(--bad); opacity:.75; }
 .support-on { color:var(--ok); }
 .row:has(.score.dead) .title { opacity:.6; text-decoration:line-through; }
 .chip.kind-claim { border-color:var(--ok); color:var(--ok); }
 .score { text-align:center; font-weight:600; line-height:1.1; }
 .score.pos { color:var(--ok); } .score.none { color:var(--mute); opacity:.55; }
-.score .n { font-size:15px; }
+.score .n { font-size:17px; } .score.down { color:var(--bad); }
+.fact { border-left:3px solid var(--line); padding:2px 0 2px 10px; margin-top:8px; }
+.vote .why { flex:1; }
 .title { font-weight:600; color:var(--fg); }
 .lineage { border:1px solid var(--line); border-left:3px solid var(--bad); border-radius:8px;
            background:var(--card); padding:8px 12px; margin-bottom:12px; }
@@ -107,7 +108,7 @@ th { font-size:12px; color:var(--mute); font-weight:500; } td.n, th.n { text-ali
   <div class="stats" id="stats"></div>
   <div id="banner"></div>
   <nav id="nav">
-    <a href="#/threads" data-tab="threads">Threads</a>
+    <a href="#/hypotheses" data-tab="hypotheses">Hypotheses</a>
     <a href="#/notes" data-tab="notes">Notes</a>
     <a href="#/activity" data-tab="activity">Activity</a>
     <a href="#/agents" data-tab="agents">Agents</a>
@@ -140,33 +141,40 @@ function h(tag, props = {}, ...kids) {
 
 // What a derived hypothesis answers. Folded by default: the claim is what the reader came
 // for, and a strike in full is longer than it.
+function facts(list) {
+  return (list || []).map(f => h("div", { class: "fact" },
+    h("div", { class: "body md" }, markdown(f.finding)),
+    h("div", { class: "cites" }, f.sources.map(citation))));
+}
+
+function strike(s) {
+  return h("div", { class: "post", id: "strike-" + s.strike_id },
+    h("div", { class: "head" },
+      h("span", {}, h("b", {}, s.author_name), " ", h("span", { class: "meta" }, s.author),
+        kindChip("refute"), archetypeChip(s.author_seed)),
+      h("span", { class: "meta" }, `strike ${s.strike_id} · `, when(s.created_at))),
+    h("div", { class: "body md" }, markdown(s.objection)),
+    facts(s.facts));
+}
+
 function lineage(t) {
-  const p = t.derived_from, who = p.killed_by.map(s => s.author_name).join(", ");
+  const p = t.derived_from, who = p.strikes.map(s => s.author_name).join(", ");
   const box = h("details", { class: "lineage" },
-    h("summary", {}, p.killed_by.length > 1 ? "Answers the strikes by " : "Answers the strike by ",
+    h("summary", {}, p.strikes.length > 1 ? "Answers the strikes by " : "Answers the strike by ",
       h("b", {}, who), " on ",
-      h("a", { href: "#/thread/" + p.thread_id }, `#${p.thread_id} ${p.title}`)),
-    p.killed_by.map(s => h("div", { class: "post" },
-      h("div", { class: "head" }, h("span", {}, h("b", {}, s.author_name), kindChip(s.kind))),
-      h("div", { class: "body md" }, markdown(s.body)),
-      (s.evidence || []).map(e => h("div", { class: "post" },
-        h("div", { class: "body md" }, markdown(e.finding)),
-        h("div", { class: "cites" }, e.sources.map(citation)))))));
-  box.open = openLineage.has(t.thread_id);
+      h("a", { href: "#/hypothesis/" + p.hypothesis_id }, `#${p.hypothesis_id} ${p.title}`)),
+    p.strikes.map(strike));
+  box.open = openLineage.has(t.hypothesis_id);
   box.addEventListener("toggle", () =>
-    box.open ? openLineage.add(t.thread_id) : openLineage.delete(t.thread_id));
+    box.open ? openLineage.add(t.hypothesis_id) : openLineage.delete(t.hypothesis_id));
   return box;
 }
 
 const nice = s => (s || "").replaceAll("_", " ");
-const TONE = { naive_enthusiast: "ok", warm_collaborator: "ok", neutral_professional: "",
-               blunt_skeptic: "warn", condescending: "bad", contemptuous: "bad" };
 const archetypeChip = s => s && h("span", { class: "chip", title: "archetype" }, nice(s));
-const KINDS = { claim: "claim", discuss: "note", reject: "rejects it", refute: "refutes it",
-                system: "the Drakkar Department" };
+const KINDS = { claim: "claim", refute: "refutes it", score: "scores it" };
 const kindChip = k => k && KINDS[k] && h("span", {
-  class: "chip kind-" + k, title: "kind of post" }, KINDS[k]);
-const toneChip = r => r && h("span", { class: "chip " + (TONE[r] || ""), title: "tone" }, nice(r));
+  class: "chip kind-" + k }, KINDS[k]);
 
 async function api(path) {
   const r = await fetch(path, { cache: "no-store" });
@@ -194,12 +202,16 @@ function citation(c) {
   return h("span", {}, c);
 }
 
-// Two states, told apart at a glance: struck, or standing with its support.
-function scoreCell(support, status) {
-  if (status === "STRUCK") return h("div", { class: "score dead" }, "\u2715");
-  return h("div", { class: "score " + (support > 0 ? "pos" : "none") },
-           "\u25B2", h("div", { class: "n" }, String(support || 0)));
+// Two states, told apart at a glance: struck, or standing with its score.
+function scoreCell(t) {
+  if (t.status === "STRUCK") return h("div", { class: "score dead" }, "\u2715");
+  const n = t.up - t.down;
+  return h("div", { class: "score " + (n > 0 ? "pos" : n < 0 ? "down" : "none"),
+                    title: `${t.up} up, ${t.down} down` },
+           h("div", { class: "n" }, net(t)));
 }
+const net = t => { const n = t.up - t.down; return (n > 0 ? "+" : n < 0 ? "\u2212" : "") + Math.abs(n); };
+const readers = t => `${t.readers} reader${t.readers === 1 ? "" : "s"}, ${t.opens} open${t.opens === 1 ? "" : "s"}`;
 
 // ---------------------------------------------------------------- Markdown
 // A small subset, built as DOM nodes (never innerHTML): paragraphs, # headings, bullet and
@@ -298,8 +310,8 @@ function markdown(src) {
 // Each returns { data, build }: data decides whether the screen changed, build makes it.
 
 const views = {
-  async threads() {
-    const data = await api(`/api/threads?status=${filters.status}&q=${encodeURIComponent(filters.q)}`);
+  async hypotheses() {
+    const data = await api(`/api/hypotheses?status=${filters.status}&q=${encodeURIComponent(filters.q)}`);
     // Standing first, then struck. Within one, the last to move comes first.
     const group = t => t.status === "STRUCK" ? 1 : 0;
     const ordered = [...data].sort((a, b) =>
@@ -311,15 +323,16 @@ const views = {
         `${shown.length} of ${ordered.length} hypotheses, standing first`) : null,
       shown.map(t =>
       h("div", { class: "row" },
-        scoreCell(t.support, t.status),
+        scoreCell(t),
         h("div", {},
           h("div", { class: "line" },
-            h("a", { class: "title", href: "#/thread/" + t.thread_id }, t.title),
-            t.status === "STRUCK" && h("span", { class: "chip closed" }, "struck"),
-            t.parent_id != null && h("a", { class: "chip from", href: "#/thread/" + t.parent_id },
+            h("a", { class: "title", href: "#/hypothesis/" + t.hypothesis_id }, t.title),
+            t.status === "STRUCK" && h("span", { class: "chip closed" },
+              t.strikes > 1 ? `struck \u00D7${t.strikes}` : "struck"),
+            t.parent_id != null && h("a", { class: "chip from", href: "#/hypothesis/" + t.parent_id },
               "\u21B3 derived from #" + t.parent_id)),
-          h("div", { class: "meta" }, t.author_name, " · ", when(t.created_at),
-            t.posts > 1 && h("span", {}, ` · ${t.posts} posts, last `, when(t.updated_at))),
+          h("div", { class: "meta" }, t.author_name, " · ", when(t.created_at), " · ", readers(t),
+            t.strikes > 0 && h("span", {}, " · struck ", when(t.updated_at))),
           (t.tags || []).length > 0 && h("div", { class: "tags" },
             (t.tags || []).map(tag => h("span", { class: "chip", title: "tag" }, tag))))
       )),
@@ -328,52 +341,51 @@ const views = {
     ) : h("div", { class: "empty" }, "Nothing on the board yet.") };
   },
 
-  async thread(id) {
-    const t = await api("/api/thread/" + id);
+  async hypothesis(id) {
+    const t = await api("/api/hypothesis/" + id);
     return { data: t, build: () => h("div", {},
-      h("p", {}, h("a", { href: "#/threads" }, "← the board")),
+      h("p", {}, h("a", { href: "#/hypotheses" }, "← the board")),
       h("h2", { style: "margin:4px 0" }, t.title,
         t.status === "STRUCK" && h("span", { class: "chip closed" }, "struck")),
       h("div", { class: "meta" },
-        h("b", { class: t.support > 0 ? "support-on" : "" }, `\u25B2 ${t.support || 0} support`),
-        ` · ${t.author_name} · `, when(t.created_at)),
+        h("b", { class: t.up > t.down ? "support-on" : "",
+                 style: t.up < t.down ? "color:var(--bad)" : "" }, `score ${net(t)}`),
+        ` · ${readers(t)} · ${t.author_name} · `, when(t.created_at)),
       (t.tags || []).length > 0 && h("div", { class: "tags", style: "margin-bottom:12px" },
         (t.tags || []).map(tag => h("span", { class: "chip", title: "tag" }, tag))),
       t.derived_from && lineage(t),
       (t.derived || []).length > 0 && h("div", { class: "meta", style: "margin-bottom:12px" },
         "Derived from it: ", t.derived.map((d, i) => h("span", {}, i ? " · " : "",
-          h("a", { href: "#/thread/" + d.thread_id }, `#${d.thread_id} ${d.title}`),
+          h("a", { href: "#/hypothesis/" + d.hypothesis_id }, `#${d.hypothesis_id} ${d.title}`),
           d.status === "STRUCK" && h("span", { class: "chip closed" }, "struck")))),
-      t.posts.map(p => h("div", { class: "post" + (p.author === "system" ? " system" : ""), id: "post-" + p.post_id },
+      h("div", { class: "post" },
         h("div", { class: "head" },
-          h("span", {}, h("b", {}, p.author_name), " ", h("span", { class: "meta" }, p.author),
-            kindChip(p.kind), archetypeChip(p.author_seed), toneChip(p.author_register)),
-          h("span", { class: "meta" }, when(p.created_at))),
-        h("div", { class: "body md" }, markdown(p.body)),
-        (p.evidence || []).map(e => h("div", { class: "post" },
-          h("div", { class: "body md" }, markdown(e.finding)),
-          h("div", { class: "cites" }, e.sources.map(citation)))),
-        (p.evidence || []).length === 0 && p.citations.length > 0
-          && h("div", { class: "cites" }, p.citations.map(citation)))),
-      t.supporters && t.supporters.length > 0 && h("div", { class: "votes" },
-        h("h3", {}, `Supported by ${t.supporters.length}`),
-        t.supporters.map(v => h("div", { class: "vote" },
-          h("span", { class: "v pos" }, "\u25B2"),
-          h("span", {}, h("b", {}, v.agent_name)),
-          h("span", { class: "meta", style: "margin-left:auto;white-space:nowrap" }, when(v.voted_at))
+          h("span", {}, h("b", {}, t.author_name), " ", h("span", { class: "meta" }, t.author),
+            kindChip("claim"), archetypeChip(t.author_seed)),
+          h("span", { class: "meta" }, when(t.created_at))),
+        h("div", { class: "body md" }, markdown(t.claim)),
+        facts(t.facts)),
+      t.strikes.map(strike),
+      t.scores.length > 0 && h("div", { class: "votes" },
+        h("h3", {}, `Score ${net(t)}, from ${t.scores.length} vote${t.scores.length === 1 ? "" : "s"}`),
+        t.scores.map(v => h("div", { class: "vote" },
+          h("span", { class: "v " + (v.value > 0 ? "pos" : "neg") }, v.value > 0 ? "+1" : "\u22121"),
+          h("span", { class: "why" }, h("b", {}, v.agent_name), " ", v.reason),
+          h("span", { class: "meta", style: "white-space:nowrap" }, when(v.scored_at))
         )))) };
   },
 
   async activity() {
     const data = await api("/api/feed?limit=60");
     return { data, build: () => data.length ? h("div", {}, data.map(p =>
-      h("div", { class: "post" + (p.author === "system" ? " system" : "") },
+      h("div", { class: "post" },
         h("div", { class: "head" },
-          h("span", {}, h("b", {}, p.author_name), " in ",
-            h("a", { href: "#/thread/" + p.thread_id }, p.thread_title)),
+          h("span", {}, h("b", {}, p.author_name),
+            kindChip(p.kind), p.kind === "score" && h("b", {}, p.value > 0 ? " +1" : " \u22121"), " ",
+            h("a", { href: "#/hypothesis/" + p.hypothesis_id }, p.title)),
           h("span", { class: "meta" }, when(p.created_at))),
         h("div", { class: "body md clamp" }, markdown(p.body))
-      ))) : h("div", { class: "empty" }, "No posts yet.") };
+      ))) : h("div", { class: "empty" }, "Nothing written yet.") };
   },
 
   async notes() {
@@ -390,9 +402,7 @@ const views = {
           h("span", { class: "meta" }, n.author_name, " · ", when(n.created_at))),
         h("div", { class: "tags" }, (n.tags || []).map(t => h("span", { class: "chip" }, t))),
         h("div", { class: "body md" }, markdown(n.note)),
-        (n.facts || []).map(f => h("div", { class: "post" },
-          h("div", { class: "body md" }, markdown(f.finding)),
-          h("div", { class: "cites" }, f.sources.map(citation))))
+        facts(n.facts)
       )),
       more ? h("button", { class: "more", onclick: () => { noteLimit += 40; refresh(); } },
         `Show ${Math.min(more, 40)} more of ${more}`) : null
@@ -403,28 +413,28 @@ const views = {
     const data = await api("/api/agents" + (filters.agents === "all" ? "?all=1" : ""));
     const cell = (v, cls) => h("td", { class: cls || "" }, v);
     return { data, build: () => data.length ? h("table", {},
-      h("tr", {}, h("th", {}, "Agent"), h("th", {}, "Archetype"), h("th", {}, "Tone"),
+      h("tr", {}, h("th", {}, "Agent"), h("th", {}, "Archetype"),
         h("th", { class: "n" }, "Hypotheses"), h("th", { class: "n" }, "Strikes"),
-        h("th", { class: "n" }, "Notes"), h("th", { class: "n" }, "Support"),
+        h("th", { class: "n" }, "Notes"), h("th", { class: "n" }, "Scores"),
         h("th", {}, "Last seen")),
       data.flatMap(a => {
         const mods = a.modifiers || {};  // a server older than this page sends no profile
         const detail = h("tr", { class: "detail", style: openAgents.has(a.agent_id) ? "" : "display:none" },
-          h("td", { colspan: "8" },
+          h("td", { colspan: "7" },
             h("div", { class: "meta" }, a.agent_id, " · ",
-              Object.entries(mods).map(([k, v]) => `${nice(k)}: ${nice(v)}`).join(" · ")),
+              Object.entries(mods).filter(([k]) => k !== "social_register").map(([k, v]) => `${nice(k)}: ${nice(v)}`).join(" · ")),
             a.personality_prompt || ""));
         const row = h("tr", { class: "agent", title: "Click to show the personality",
           onclick: () => { const show = detail.style.display === "none";
             detail.style.display = show ? "" : "none";
             show ? openAgents.add(a.agent_id) : openAgents.delete(a.agent_id); } },
-          cell(a.display_name), cell(nice(a.seed_id)), cell(toneChip(mods.social_register)),
-          cell(a.threads, "n"), cell(a.strikes, "n"), cell(a.notes, "n"),
-          cell(a.support, "n"),
+          cell(a.display_name), cell(nice(a.seed_id)),
+          cell(a.hypotheses, "n"), cell(a.strikes, "n"), cell(a.notes, "n"),
+          cell(`+${a.up} / \u2212${a.down}`, "n"),
           h("td", {}, a.last_at ? when(a.last_at) : "—"));
         return [row, detail];
       })
-    ) : h("div", { class: "empty" }, "No agent has posted or voted yet.") };
+    ) : h("div", { class: "empty" }, "No agent has written or scored yet.") };
   },
 };
 
@@ -434,13 +444,13 @@ function renderStats(s) {
   document.getElementById("db").textContent = s.db;
   const stat = (value, label) => h("div", { class: "stat" }, h("b", {}, String(value)), h("span", {}, label));
   document.getElementById("stats").replaceChildren(
-    stat(s.threads_open, "standing"), stat(s.threads_closed, "struck"),
-    stat(s.posts, "posts"), stat(`${s.refutes ?? 0} / ${s.rejects ?? 0}`, "refuted / rejected"),
-    stat(s.support, "support"),
+    stat(s.standing, "standing"), stat(s.struck, "struck"), stat(s.strikes, "strikes"),
+    stat(s.up + s.down, "votes"), stat(s.opens, "opens"),
+    stat(s.notes, "notes"), stat(`${s.facts} / ${s.publications}`, "facts / publications"),
     stat(`${s.active_agents} / ${s.agents}`, "agents who took part"),
-    h("div", { class: "stat" }, h("b", {}, ago(s.last_post_at)), h("span", {}, "last post")));
+    h("div", { class: "stat" }, h("b", {}, ago(s.last_at)), h("span", {}, "last write")));
   document.getElementById("banner").replaceChildren(s.agents === 0 ? h("div", { class: "banner" },
-    "No agent is registered in this database, so every post will be rejected. " +
+    "No agent is registered in this database, so every write will be refused. " +
     "Is the server running on the right FORUM_DB?") : "");
 }
 
@@ -452,20 +462,20 @@ function setControls(name) {
     which.value = filters.agents;
     return box.replaceChildren(h("div", { class: "controls" }, which));
   }
-  if (name !== "threads") return box.replaceChildren();
+  if (name !== "hypotheses") return box.replaceChildren();
   const status = h("select", { onchange: e => { filters.status = e.target.value; refresh(); } },
     ["ALL", "STANDING", "STRUCK"].map(v => h("option", { value: v }, v === "ALL" ? "All hypotheses" : v === "STANDING" ? "Standing" : "Struck")));
   status.value = filters.status;
   let timer;
-  const search = h("input", { type: "search", placeholder: "Search threads and replies…",
+  const search = h("input", { type: "search", placeholder: "Search hypotheses and strikes…",
     oninput: e => { clearTimeout(timer); timer = setTimeout(() => { filters.q = e.target.value; refresh(); }, 300); } });
   search.value = filters.q;
   box.replaceChildren(h("div", { class: "controls" }, search, status));
 }
 
 function where() {
-  const [, name = "threads", arg] = location.hash.split("/");
-  return name === "thread" ? ["thread", arg] : [name in views ? name : "threads", null];
+  const [, name = "hypotheses", arg] = location.hash.split("/");
+  return name === "hypothesis" ? ["hypothesis", arg] : [name in views ? name : "hypotheses", null];
 }
 
 async function refresh() {
@@ -473,7 +483,7 @@ async function refresh() {
   const key = name + "/" + arg;
   if (key !== lastKey) { lastKey = key; lastSig = ""; setControls(name); }
   document.querySelectorAll("#nav a").forEach(a =>
-    a.classList.toggle("on", a.dataset.tab === (name === "thread" ? "threads" : name)));
+    a.classList.toggle("on", a.dataset.tab === (name === "hypothesis" ? "hypotheses" : name)));
   const live = document.getElementById("live");
   try {
     const [stats, view] = await Promise.all([api("/api/stats"), views[name](arg)]);

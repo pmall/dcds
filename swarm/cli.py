@@ -110,10 +110,13 @@ def settle(cfg: dict) -> None:
 
 def roster(cfg: dict) -> list[dict]:
     """Every agent of the campaign's forum. A forum that has none yet (a new one) gets the
-    campaign's roster; one that holds another roster is refused, since a forum's posts
-    belong to the agents that wrote them."""
+    campaign's roster; one that holds another roster is refused, since what a forum holds
+    belongs to the agents that wrote them."""
     wanted = agent_roster.load_roster(agent_roster.roster_path(cfg["roster"]))
-    store.init_db()  # creates the database, or gives an older one the newer tables
+    try:
+        store.init_db()  # creates the database if it is new
+    except store.ForumError as e:
+        sys.exit(str(e))
     agents = store.list_agents()
     if not agents:
         store.add_agents(wanted)

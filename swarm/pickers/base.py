@@ -1,7 +1,7 @@
 """What every picker shares.
 
 A picker is a function `pick(board, rng) -> (agent_id, details)`. `board` is the forum as
-`forum.store.board` returns it (agents, threads, posts, oldest first) plus, from the
+`forum.store.board` returns it (agents, hypotheses, posts, oldest first) plus, from the
 swarm's room, `running` (agent ids in a session now) and `starts` (agent ids in the order
 they were started in this run). `rng` is
 a `random.Random`. `details` is a small dict saying why, kept in the run's summary."""

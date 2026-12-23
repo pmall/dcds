@@ -11,9 +11,9 @@ factors read from the forum, and one agent is drawn with a chance proportional t
     rest          near 0 right after its own start, back to 1 over the next few starts of
                   the run.
 
-Nothing calls an agent back to a thread: who answered whom plays no part. A claim is
+Nothing calls an agent back to a hypothesis: who answered whom plays no part. A claim is
 picked up by whoever comes next, its author or not, so the forum stays a matter of which
-temperament meets which thread.
+temperament meets which hypothesis.
 
 It is a draw, not a ranking: the best weight is only the most likely pick.
 """
